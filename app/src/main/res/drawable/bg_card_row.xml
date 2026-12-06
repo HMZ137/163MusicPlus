@@ -14,9 +14,9 @@
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:state_pressed="true">
         <inset
-            android:insetLeft="6dp"
+            android:insetLeft="1dp"
             android:insetTop="3dp"
-            android:insetRight="6dp"
+            android:insetRight="1dp"
             android:insetBottom="3dp">
             <shape android:shape="rectangle">
                 <solid android:color="?attr/colorAccentSoft" />
@@ -26,9 +26,9 @@
     </item>
     <item>
         <inset
-            android:insetLeft="6dp"
+            android:insetLeft="1dp"
             android:insetTop="3dp"
-            android:insetRight="6dp"
+            android:insetRight="1dp"
             android:insetBottom="3dp">
             <shape android:shape="rectangle">
                 <!-- 2026-11-29 设计一致性：卡片底从 #1A1B20 压到 #161616（对齐零度音乐 item_background），
