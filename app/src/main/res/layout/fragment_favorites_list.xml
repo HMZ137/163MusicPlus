@@ -14,14 +14,19 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:divider="@null"
-        android:dividerHeight="0.5dp" />
+        android:dividerHeight="0.5dp"
+        android:clipToPadding="false"
+        android:paddingTop="2dp"
+        android:paddingBottom="50dp"
+        android:scrollbarStyle="outsideOverlay"
+        android:overScrollMode="never" />
 
     <TextView
         android:id="@+id/tv_fav_empty"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:gravity="center"
-        android:textColor="?attr/colorOnSurfaceVariant"
+        android:textColor="@color/text_secondary"
         android:textSize="@dimen/watch_text_sub"
         android:visibility="gone" />
 </FrameLayout>
