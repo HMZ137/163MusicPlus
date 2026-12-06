@@ -20,7 +20,7 @@
             android:insetBottom="3dp">
             <shape android:shape="rectangle">
                 <solid android:color="?attr/colorAccentSoft" />
-                <corners android:radius="@dimen/m3_corner_s" />
+                <corners android:radius="@dimen/m3_corner_m" />
             </shape>
         </inset>
     </item>
@@ -31,10 +31,8 @@
             android:insetRight="1dp"
             android:insetBottom="3dp">
             <shape android:shape="rectangle">
-                <!-- 2026-11-29 设计一致性：卡片底从 #1A1B20 压到 #161616（对齐零度音乐 item_background），
-                     让它只比纯黑底亮一丝、成为一整块连续列表，而不是浮在背景上的几块灰疙瘩。 -->
-                <solid android:color="#161616" />
-                <corners android:radius="@dimen/m3_corner_s" />
+                <solid android:color="#1A1B20" />
+                <corners android:radius="@dimen/m3_corner_m" />
             </shape>
         </inset>
     </item>
