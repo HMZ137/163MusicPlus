@@ -141,9 +141,9 @@ public abstract class BaseWatchActivity extends AppCompatActivity {
             applyThemeGlow();
         } catch (Throwable ignored) {
         }
-        // 2026-12-07：标题栏与列表的过渡渐隐（必须在晕染之后，才能压在最上层）
+        // 2026-12-07：列表卡片靠近标题栏时自动淡出
         try {
-            applyListTopFade();
+            applyListFade();
         } catch (Throwable ignored) {
         }
     }
@@ -193,47 +193,79 @@ public abstract class BaseWatchActivity extends AppCompatActivity {
     }
 
     /**
-     * 页面是否需要「标题栏 → 列表」的顶部渐隐。默认开启；不需要的页面覆盖为 false。
+     * 页面是否需要「列表靠近标题栏时自动淡出」。默认开启；不需要的页面覆盖为 false。
      */
-    protected boolean shouldApplyListTopFade() {
+    protected boolean shouldApplyListFade() {
         return true;
     }
 
     /**
-     * 2026-12-07：在标题栏下沿盖一条 26dp 的渐隐，柔化标题栏与滚动列表的硬边。
+     * 2026-12-07：让页面里所有列表的卡片在靠近标题栏时自己淡出。
      *
-     * <p>不依赖具体页面的标题栏 id —— 取根布局（垂直 LinearLayout）的第一个子 View 当标题栏，
-     * 用它的底边定位。结构不符合这个约定的页面直接跳过，不会画错位置。</p>
+     * <p>不盖遮罩 —— 直接改列表项 alpha，卡片越贴近标题栏越透明，露出下面的晕染。
+     * post 两次是为了覆盖 ViewPager2 里懒加载的 Fragment 列表（第一次可能还没建出来）。</p>
      */
-    private void applyListTopFade() {
-        if (!shouldApplyListTopFade()) {
+    private void applyListFade() {
+        if (!shouldApplyListFade()) {
             return;
         }
-        View content = findViewById(android.R.id.content);
+        final View content = findViewById(android.R.id.content);
         if (!(content instanceof ViewGroup)) {
             return;
         }
-        ViewGroup vg = (ViewGroup) content;
-        if (vg.getChildCount() == 0) {
+        content.post(() -> attachFadesToLists(content));
+        content.postDelayed(() -> attachFadesToLists(content), 600);
+    }
+
+    private void attachFadesToLists(View root) {
+        List<ViewGroup> lists = new ArrayList<>();
+        collectLists(root, lists);
+        for (ViewGroup list : lists) {
+            if (Boolean.TRUE.equals(list.getTag(R.id.tag_list_fade))) {
+                continue;
+            }
+            list.setTag(R.id.tag_list_fade, Boolean.TRUE);
+            try {
+                UiKit.attachListFade(list);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    /**
+     * 递归收集列表控件。ViewPager2 内部那个 RecyclerView 是横向翻页用的，
+     * 不能当列表处理（会把整页变透明），只深入它的页面内容找真正的列表。
+     */
+    private void collectLists(View v, List<ViewGroup> out) {
+        if (!(v instanceof ViewGroup)) {
             return;
         }
-        View root = vg.getChildAt(0);
-        if (!(root instanceof android.widget.LinearLayout)) {
+        if (v instanceof androidx.viewpager2.widget.ViewPager2) {
+            androidx.viewpager2.widget.ViewPager2 vp =
+                    (androidx.viewpager2.widget.ViewPager2) v;
+            for (int i = 0; i < vp.getChildCount(); i++) {
+                View child = vp.getChildAt(i);
+                if (child instanceof androidx.recyclerview.widget.RecyclerView) {
+                    androidx.recyclerview.widget.RecyclerView inner =
+                            (androidx.recyclerview.widget.RecyclerView) child;
+                    for (int j = 0; j < inner.getChildCount(); j++) {
+                        collectLists(inner.getChildAt(j), out);
+                    }
+                } else {
+                    collectLists(child, out);
+                }
+            }
             return;
         }
-        android.widget.LinearLayout ll = (android.widget.LinearLayout) root;
-        if (ll.getOrientation() != android.widget.LinearLayout.VERTICAL
-                || ll.getChildCount() < 2) {
+        if (v instanceof androidx.recyclerview.widget.RecyclerView
+                || v instanceof android.widget.AbsListView) {
+            out.add((ViewGroup) v);
             return;
         }
-        View header = ll.getChildAt(0);
-        // 标题栏通常很矮；如果第一块是整页容器（高度接近屏幕），说明没有独立标题栏，跳过
-        int screenH = getResources().getDisplayMetrics().heightPixels;
-        if (header.getLayoutParams() != null
-                && header.getLayoutParams().height > screenH * 0.5f) {
-            return;
+        ViewGroup g = (ViewGroup) v;
+        for (int i = 0; i < g.getChildCount(); i++) {
+            collectLists(g.getChildAt(i), out);
         }
-        UiKit.attachListTopFade(this, header);
     }
 
     /**

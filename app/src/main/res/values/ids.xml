@@ -2,4 +2,6 @@
 <resources>
     <!-- 2026-12-07：UiKit.attachThemeGlow 用它标记「已叠过晕染」的根布局，避免重复叠加。 -->
     <item name="tag_theme_glow" type="id" />
+    <!-- 标记「已挂过列表淡出」的列表控件，避免重复注册监听 -->
+    <item name="tag_list_fade" type="id" />
 </resources>
