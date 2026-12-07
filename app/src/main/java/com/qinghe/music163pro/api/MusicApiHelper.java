@@ -3807,6 +3807,12 @@ public class MusicApiHelper {
 
         // weapi URL: replace /api/ with /weapi/
         String weapiPath = apiPath.replaceFirst("^/api/", "/weapi/");
+        // 2026-12-08 实测：带 query 的接口（如 /api/v1/play/record?uid=&type=）
+        // 必须留在 /api/ 前缀下 —— /weapi/ 网关会把 query 丢掉，返回空 body。
+        // body 仍然照常加密，上游两种前缀都能解析。
+        if (apiPath.indexOf('?') >= 0) {
+            weapiPath = apiPath;
+        }
         String urlStr = DOMAIN + weapiPath;
         MusicLog.i(TAG, "[REQ] POST " + urlStr + "\n  请求体(原文): " + jsonData);
 
