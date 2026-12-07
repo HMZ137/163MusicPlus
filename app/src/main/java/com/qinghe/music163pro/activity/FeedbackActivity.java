@@ -116,7 +116,7 @@ public class FeedbackActivity extends BaseWatchActivity {
         root.addView(logRow);
 
         TextView logHint = new TextView(this);
-        logHint.setText("仅包含最近的操作记录，不含账号与 Cookie");
+        logHint.setText("含机型、版本与最近操作记录；接口响应已截断，不含 Cookie");
         logHint.setTextColor(0x80FFFFFF);
         logHint.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, px(11));
         logHint.setPadding(px(12), 0, px(12), px(8));

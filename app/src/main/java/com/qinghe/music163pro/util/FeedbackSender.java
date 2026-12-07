@@ -41,6 +41,8 @@ public final class FeedbackSender {
 
     /** 日志最多带多少字节（取文件末尾，够定位问题又不至于超出表单限制）。 */
     private static final int LOG_TAIL_BYTES = 8 * 1024;
+    /** API 响应体保留字符数（超出截断，避免泄露歌单名/昵称等）。 */
+    private static final int RESPONSE_KEEP_CHARS = 200;
     private static final int CONNECT_TIMEOUT_MS = 15000;
     private static final int READ_TIMEOUT_MS = 30000;
 
@@ -160,7 +162,7 @@ public final class FeedbackSender {
             raf = new RandomAccessFile(logFile, "r");
             raf.seek(start);
             raf.readFully(buf);
-            return new String(buf, "UTF-8");
+            return redact(new String(buf, "UTF-8"));
         } catch (Exception e) {
             return "";
         } finally {
@@ -171,5 +173,28 @@ public final class FeedbackSender {
                 }
             }
         }
+    }
+
+    /**
+     * 日志脱敏：{@link MusicLog#api} 会写入完整响应体，里面可能有歌单名、用户昵称等。
+     * 这里把「响应:」续行截断到前 {@value #RESPONSE_KEEP_CHARS} 字符 ——
+     * 保留接口结构便于排障，又不至于把整份用户数据传出去。
+     */
+    private static String redact(String log) {
+        StringBuilder sb = new StringBuilder(log.length());
+        for (String line : log.split("\n", -1)) {
+            if (line.trim().startsWith("响应:")) {
+                String indent = line.substring(0, line.length() - line.trim().length());
+                String body = line.trim();
+                if (body.length() > RESPONSE_KEEP_CHARS) {
+                    body = body.substring(0, RESPONSE_KEEP_CHARS) + "…(已截断)";
+                }
+                sb.append(indent).append(body);
+            } else {
+                sb.append(line);
+            }
+            sb.append('\n');
+        }
+        return sb.toString();
     }
 }
