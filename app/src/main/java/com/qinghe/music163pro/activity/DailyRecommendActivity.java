@@ -38,14 +38,13 @@ public class DailyRecommendActivity extends BaseWatchActivity {
         // 标题栏要撑到浮动返回按钮的占位高度，否则按钮会压住列表第一行的封面
         com.qinghe.music163pro.util.WatchBackButton.applyTitleBarInset(
                 this, findViewById(R.id.tv_title));
-        // 2026-12-07：标题在「返回按钮 ↔ 右上角 ☰」之间居中
-        View titleBar = findViewById(R.id.layout_daily_title_bar);
-        TextView tvTitle = findViewById(R.id.tv_title);
-        if (titleBar != null && tvTitle != null) {
-            com.qinghe.music163pro.util.WatchBackButton.centerTitleBetweenActions(
-                    this, titleBar, tvTitle, dpToPx(30));
-        }
-        // 2026-12-07：只有一个功能，直接用历史图标一步跳转，不再套 ☰ 菜单多点一下
+        // 2026-12-07 修「每日推荐」被省略成「每...」：
+        // applyTitleBarInset 已给标题栏容器设了 paddingStart=返回键占位，
+        // 而 centerTitleBetweenActions 又给标题本身设 marginStart/marginEnd，
+        // 叠加 0dp+weight 布局后把可用宽度吃掉两遍。这里不再叠加，标题栏容器
+        // 的 paddingStart 已经让开返回键、右侧图标作为兄弟 view 自然占位，
+        // 标题用 match_parent 在剩余空间里居中即可，4 个字完全放得下。
+        // 只有一个功能，直接用历史图标一步跳转，不再套 ☰ 菜单多点一下
         View btnHistory = findViewById(R.id.btn_daily_history);
         if (btnHistory != null) {
             btnHistory.setOnClickListener(v -> openDailyHistory());

@@ -1542,9 +1542,20 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
         int leftGap = (leftAction != null) ? dp(8) : 0;
         int leftClusterWidth = leftWidth + leftGap;
 
-        // 标题两侧留白取左右较宽一侧 + 关闭外边距，保证不被任一侧压住。
-        int sideReserve = Math.max(leftClusterWidth, rightClusterWidth)
-                + closeMarginEnd + dp(4);
+        // 2026-12-07 修「更多功能 / B站功能」浮层标题被省略成「更...」：
+        // 这类浮层左侧无按钮、右侧只有关闭键，原来两侧都按 max(左,右) 留白约 40dp，
+        // 白白砍掉近一半宽度。仅当左右都没有额外按钮（无排序 / 无 A-Z）时，
+        // 标题两侧只留圆角内缩，让短标题占满整行居中；有 action 的浮层（播放列表）
+        // 仍走原来的对称留白，标题在按钮之间居中不变。
+        boolean hasActions = leftAction != null || rightAction != null;
+        int startReserve;
+        int endReserve;
+        if (hasActions) {
+            startReserve = endReserve = Math.max(leftClusterWidth, rightClusterWidth)
+                    + closeMarginEnd + dp(4);
+        } else {
+            startReserve = endReserve = closeMarginEnd;
+        }
 
         // Centered title
         TextView title = new TextView(this);
@@ -1554,7 +1565,7 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
         title.setGravity(Gravity.CENTER);
         title.setSingleLine(true);
         title.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        title.setPadding(sideReserve, 0, sideReserve, 0);
+        title.setPaddingRelative(startReserve, 0, endReserve, 0);
         FrameLayout.LayoutParams titleParams = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
         titleParams.gravity = Gravity.CENTER;
