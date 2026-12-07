@@ -1014,10 +1014,23 @@ public class MusicPlayerManager {
             return;
         }
         scrobbledSongId = song.getId();
-        long sourceId = sourcePlaylistId > 0 ? sourcePlaylistId : song.getId();
+        // 2026-12-08：实测只有「真实歌单 id」作 sourceId 才会被官方计入，
+        // 用 songId 兜底会返回 code:200 但静默丢弃。来源无效时干脆不发。
+        if (sourcePlaylistId <= 0) {
+            android.util.Log.i("Scrobble", "跳过打卡：无有效歌单来源 songId=" + song.getId());
+            return;
+        }
+        // time 传真实播放秒数（官方「听歌时长」按它累计），不超过歌曲总时长
+        long durationMs = getDuration();
+        long playedMs = getCurrentPosition();
+        if (durationMs > 0 && playedMs > durationMs) {
+            playedMs = durationMs;
+        }
+        int playedSeconds = (int) (playedMs / 1000L);
         android.util.Log.i("Scrobble", "触发打卡: songId=" + song.getId()
-                + " pos=" + getCurrentPosition() + " sourceId=" + sourceId);
-        MusicApiHelper.scrobble(song.getId(), sourceId, getCookie());
+                + " pos=" + getCurrentPosition() + " time=" + playedSeconds
+                + " sourceId=" + sourcePlaylistId);
+        MusicApiHelper.scrobble(song.getId(), sourcePlaylistId, playedSeconds, getCookie());
     }
 
     /** 取不到播放地址时最多连续自动跳过几首（防整列表灰歌时无限跳）。 */

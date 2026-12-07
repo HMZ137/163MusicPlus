@@ -418,6 +418,8 @@ public class MusicApiHelper {
                 JSONObject data = new JSONObject();
                 data.put("c", "[{\"id\":" + songId + "}]");
                 data.put("csrf_token", extractCsrfToken(cookie));
+                // 防缓存：网易按 t 去重，固定值会让重复播放被吞
+                data.put("t", 1000 + new java.util.Random().nextInt(9000));
                 String response = weapiPost("/api/v3/song/detail", data.toString(), cookie);
 
                 List<Song> songs = new ArrayList<>();
@@ -646,6 +648,8 @@ public class MusicApiHelper {
                 data.put("offset", offset);
                 data.put("total", true);
                 data.put("csrf_token", extractCsrfToken(cookie));
+                // 防缓存：网易按 t 去重，固定值会让重复播放被吞
+                data.put("t", 1000 + new java.util.Random().nextInt(9000));
 
                 String response = weapiPost("/api/cloudsearch/pc", data.toString(), cookie);
                 JSONObject json = new JSONObject(response);
@@ -706,6 +710,8 @@ public class MusicApiHelper {
                 data.put("offset", offset);
                 data.put("total", true);
                 data.put("csrf_token", extractCsrfToken(cookie));
+                // 防缓存：网易按 t 去重，固定值会让重复播放被吞
+                data.put("t", 1000 + new java.util.Random().nextInt(9000));
 
                 String response = weapiPost("/api/cloudsearch/pc", data.toString(), cookie);
                 JSONObject json = new JSONObject(response);
@@ -1292,6 +1298,22 @@ public class MusicApiHelper {
      * 失败就永久丢一条。这里失败后隔 1.2s 重试一次，尽量把记录补上。</p>
      */
     public static void scrobble(long songId, long sourceId, String cookie) {
+        scrobble(songId, sourceId, 0, cookie);
+    }
+
+    /**
+     * 听歌打卡（带真实播放时长）。
+     *
+     * <p><b>time 必须是真实播放秒数（整数）</b>：它是官方「听歌时长」统计的依据，
+     * 原先固定写 60 秒，账号里的时长会被严重低估。</p>
+     *
+     * <p><b>sourceId 必须是真实来源</b>（2026-12-08 实测）：只有「真实歌单 id」会计入
+     * 官方统计；传 songId / 0 / albumId 同样返回 {@code code:200 success}，
+     * 但本周排行与最近播放都不变化 —— 属于静默丢弃，调用方必须保证来源有效。</p>
+     *
+     * <p><b>t 参数</b>：网易按它做缓存去重，固定值会让重复播放被吞，故每次带随机数。</p>
+     */
+    public static void scrobble(long songId, long sourceId, int playedSeconds, String cookie) {
         executor.execute(() -> {
             final String body;
             try {
@@ -1299,8 +1321,9 @@ public class MusicApiHelper {
                 inner.put("download", 0);
                 inner.put("end", "playend");
                 inner.put("id", songId);
-                inner.put("sourceId", sourceId > 0 ? sourceId : songId);
-                inner.put("time", 60);
+                // 必须是真实来源（歌单 id）；用 songId 兜底会被静默丢弃
+                inner.put("sourceId", sourceId);
+                inner.put("time", Math.max(1, playedSeconds));
                 inner.put("type", "song");
                 inner.put("wifi", 0);
                 inner.put("source", "list");
@@ -1315,6 +1338,8 @@ public class MusicApiHelper {
                 JSONObject data = new JSONObject();
                 data.put("logs", logs.toString());
                 data.put("csrf_token", extractCsrfToken(cookie));
+                // 防缓存：网易按 t 去重，固定值会让重复播放被吞
+                data.put("t", 1000 + new java.util.Random().nextInt(9000));
                 body = data.toString();
             } catch (Exception e) {
                 MusicLog.w(TAG, "听歌打卡参数构造失败: " + songId, e);
@@ -1368,10 +1393,12 @@ public class MusicApiHelper {
                                      UserRecordCallback callback) {
         executor.execute(() -> {
             try {
+                // 2026-12-08 实测：uid/type 必须放 URL，放 body 会 HTTP 400
                 JSONObject data = new JSONObject();
-                data.put("uid", uid);
-                data.put("type", type);
-                String response = weapiPost("/api/v1/play/record", data.toString(), cookie);
+                data.put("csrf_token", extractCsrfToken(cookie));
+                String response = weapiPost(
+                        "/api/v1/play/record?uid=" + uid + "&type=" + type,
+                        data.toString(), cookie);
                 JSONObject json = new JSONObject(response);
                 JSONArray arr = type == 1
                         ? json.optJSONArray("weekData") : json.optJSONArray("allData");
@@ -1810,6 +1837,8 @@ public class MusicApiHelper {
                 MusicLog.op(TAG, "退出登录", null);
                 JSONObject data = new JSONObject();
                 data.put("csrf_token", extractCsrfToken(cookie));
+                // 防缓存：网易按 t 去重，固定值会让重复播放被吞
+                data.put("t", 1000 + new java.util.Random().nextInt(9000));
 
                 String response = weapiPost("/api/logout", data.toString(), cookie);
                 JSONObject json = new JSONObject(response);
@@ -2309,6 +2338,8 @@ public class MusicApiHelper {
                 MusicLog.op(TAG, "获取用户等级", null);
                 JSONObject data = new JSONObject();
                 data.put("csrf_token", extractCsrfToken(cookie));
+                // 防缓存：网易按 t 去重，固定值会让重复播放被吞
+                data.put("t", 1000 + new java.util.Random().nextInt(9000));
                 String response = weapiPost("/api/user/level", data.toString(), cookie);
                 JSONObject json = new JSONObject(response);
                 JSONObject d = json.optJSONObject("data");
@@ -2344,6 +2375,8 @@ public class MusicApiHelper {
                 MusicLog.op(TAG, "获取用户统计", null);
                 JSONObject data = new JSONObject();
                 data.put("csrf_token", extractCsrfToken(cookie));
+                // 防缓存：网易按 t 去重，固定值会让重复播放被吞
+                data.put("t", 1000 + new java.util.Random().nextInt(9000));
                 String response = weapiPost("/api/subcount", data.toString(), cookie);
                 JSONObject json = new JSONObject(response);
                 mainHandler.post(() -> callback.onResult(json));
@@ -2686,6 +2719,8 @@ public class MusicApiHelper {
             try {
                 JSONObject data = new JSONObject();
                 data.put("csrf_token", extractCsrfToken(cookie));
+                // 防缓存：网易按 t 去重，固定值会让重复播放被吞
+                data.put("t", 1000 + new java.util.Random().nextInt(9000));
                 String response = weapiPost("/api/v3/discovery/recommend/songs", data.toString(), cookie);
                 JSONObject json = new JSONObject(response);
                 JSONObject dataObj = json.optJSONObject("data");
@@ -2715,6 +2750,8 @@ public class MusicApiHelper {
             try {
                 JSONObject data = new JSONObject();
                 data.put("csrf_token", extractCsrfToken(cookie));
+                // 防缓存：网易按 t 去重，固定值会让重复播放被吞
+                data.put("t", 1000 + new java.util.Random().nextInt(9000));
                 String response = weapiPost("/api/v1/discovery/recommend/resource", data.toString(), cookie);
                 JSONObject json = new JSONObject(response);
                 JSONArray recommend = json.optJSONArray("recommend");
@@ -4897,6 +4934,8 @@ public class MusicApiHelper {
                 MusicLog.op(TAG, subscribe ? "收藏专辑" : "取消收藏专辑", "albumId=" + albumId);
                 JSONObject data = new JSONObject();
                 data.put("csrf_token", extractCsrfToken(cookie));
+                // 防缓存：网易按 t 去重，固定值会让重复播放被吞
+                data.put("t", 1000 + new java.util.Random().nextInt(9000));
                 String path = (subscribe ? "/api/album/sub?id=" : "/api/album/unsub?id=") + albumId;
                 String response = weapiPost(path, data.toString(), cookie);
                 JSONObject json = new JSONObject(response);
@@ -4941,6 +4980,8 @@ public class MusicApiHelper {
                     data.put("offset", page * pageSize);
                     data.put("total", true);
                     data.put("csrf_token", extractCsrfToken(cookie));
+                // 防缓存：网易按 t 去重，固定值会让重复播放被吞
+                data.put("t", 1000 + new java.util.Random().nextInt(9000));
                     String response = weapiPost("/api/album/sublist", data.toString(), cookie);
                     JSONObject json = new JSONObject(response);
                     JSONArray arr = json.optJSONArray("data");
@@ -4999,6 +5040,8 @@ public class MusicApiHelper {
                 data.put("offset", offset);
                 data.put("total", true);
                 data.put("csrf_token", extractCsrfToken(cookie));
+                // 防缓存：网易按 t 去重，固定值会让重复播放被吞
+                data.put("t", 1000 + new java.util.Random().nextInt(9000));
                 String response = weapiPost("/api/album/sublist", data.toString(), cookie);
                 // 2026-11-22：count 恒为 0 说明数组字段名/层级还是不对，打出原始响应定位
                 MusicLog.i(TAG, "sublist resp: "

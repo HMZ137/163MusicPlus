@@ -64,6 +64,11 @@ public class OpenSourceActivity extends BaseWatchActivity {
                 "AndroidX Media3 / ExoPlayer",
                 "开发者：Google",
                 "https://github.com/androidx/media");
+        // 2026-12-08：听歌打卡（scrobble）的接口路径与参数结构参考此项目
+        addProject(content,
+                "NeteaseCloudMusicApi",
+                "开发者：Binaryify（听歌打卡 / 播放上报接口参考）",
+                "https://github.com/Binaryify/NeteaseCloudMusicApi");
 
         scrollView.addView(content);
         setContentView(scrollView);
