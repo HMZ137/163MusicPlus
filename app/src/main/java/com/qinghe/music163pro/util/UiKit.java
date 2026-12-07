@@ -586,6 +586,45 @@ public final class UiKit {
     }
 
     /**
+     * 给列表页加「标题栏 → 列表」的顶部渐隐（2026-12-07）。
+     *
+     * <p>列表滚动时第一行会紧贴标题栏下沿，有晕染的页面上这条硬边很突兀。
+     * 这里在最上层盖一条 26dp 高的垂直渐变（近底色 → 透明），把交界柔化；
+     * 因为它是半透明的，底层晕染依然可见，只是过渡更自然。</p>
+     *
+     * @param titleBar 标题栏 View（用它底边定位渐隐起始 y）；传 null 则从内容顶部开始
+     */
+    public static void attachListTopFade(android.app.Activity activity, final View titleBar) {
+        if (activity == null) {
+            return;
+        }
+        final ViewGroup content = activity.findViewById(android.R.id.content);
+        if (content == null) {
+            return;
+        }
+        final View fade = new View(activity);
+        GradientDrawable g = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xE60B0B0E, 0x8C0B0B0E, 0x000B0B0E});
+        fade.setBackground(g);
+        fade.setClickable(false);
+        fade.setFocusable(false);
+        final int height = dp(activity, 26);
+        content.post(() -> {
+            int top = 0;
+            if (titleBar != null) {
+                top = titleBar.getBottom();
+            }
+            android.widget.FrameLayout.LayoutParams lp =
+                    new android.widget.FrameLayout.LayoutParams(
+                            android.widget.FrameLayout.LayoutParams.MATCH_PARENT, height);
+            lp.topMargin = Math.max(0, top);
+            fade.setLayoutParams(lp);
+            content.addView(fade);
+        });
+    }
+
+    /**
      * 把 XML 里的 {@code ?attr/selectableItemBackground} 等效地应用到代码创建的视图上
      * （纯文字标签没有底衬，仍需要按下涟漪作为反馈）。
      */

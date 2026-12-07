@@ -141,6 +141,11 @@ public abstract class BaseWatchActivity extends AppCompatActivity {
             applyThemeGlow();
         } catch (Throwable ignored) {
         }
+        // 2026-12-07：标题栏与列表的过渡渐隐（必须在晕染之后，才能压在最上层）
+        try {
+            applyListTopFade();
+        } catch (Throwable ignored) {
+        }
     }
 
     /** 递归给所有 TextView 挂字体（自定义字体功能用）。 */
@@ -185,6 +190,50 @@ public abstract class BaseWatchActivity extends AppCompatActivity {
         super.setContentView(view, params);
         attachBackButton();
         applyScrollBottomInset();
+    }
+
+    /**
+     * 页面是否需要「标题栏 → 列表」的顶部渐隐。默认开启；不需要的页面覆盖为 false。
+     */
+    protected boolean shouldApplyListTopFade() {
+        return true;
+    }
+
+    /**
+     * 2026-12-07：在标题栏下沿盖一条 26dp 的渐隐，柔化标题栏与滚动列表的硬边。
+     *
+     * <p>不依赖具体页面的标题栏 id —— 取根布局（垂直 LinearLayout）的第一个子 View 当标题栏，
+     * 用它的底边定位。结构不符合这个约定的页面直接跳过，不会画错位置。</p>
+     */
+    private void applyListTopFade() {
+        if (!shouldApplyListTopFade()) {
+            return;
+        }
+        View content = findViewById(android.R.id.content);
+        if (!(content instanceof ViewGroup)) {
+            return;
+        }
+        ViewGroup vg = (ViewGroup) content;
+        if (vg.getChildCount() == 0) {
+            return;
+        }
+        View root = vg.getChildAt(0);
+        if (!(root instanceof android.widget.LinearLayout)) {
+            return;
+        }
+        android.widget.LinearLayout ll = (android.widget.LinearLayout) root;
+        if (ll.getOrientation() != android.widget.LinearLayout.VERTICAL
+                || ll.getChildCount() < 2) {
+            return;
+        }
+        View header = ll.getChildAt(0);
+        // 标题栏通常很矮；如果第一块是整页容器（高度接近屏幕），说明没有独立标题栏，跳过
+        int screenH = getResources().getDisplayMetrics().heightPixels;
+        if (header.getLayoutParams() != null
+                && header.getLayoutParams().height > screenH * 0.5f) {
+            return;
+        }
+        UiKit.attachListTopFade(this, header);
     }
 
     /**

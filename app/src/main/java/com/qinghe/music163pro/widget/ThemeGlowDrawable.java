@@ -29,11 +29,11 @@ public final class ThemeGlowDrawable extends Drawable {
     /** 半径相对长边的比例：明显大于 1，光晕一直扩散到页面下半部分。 */
     private static final float RADIUS_RATIO = 1.25f;
     /** 顶部最强处的不透明度（0..255）。 */
-    private static final int CORE_ALPHA = 0x8C;
+    private static final int CORE_ALPHA = 0x5E;
     /** 中段不透明度。 */
-    private static final int MID_ALPHA = 0x3C;
+    private static final int MID_ALPHA = 0x22;
     /** 扩散到中后段的不透明度（再往外线性收到 0）。 */
-    private static final int FAR_ALPHA = 0x14;
+    private static final int FAR_ALPHA = 0x08;
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final int glowColor;

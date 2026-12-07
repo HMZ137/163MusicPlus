@@ -22,7 +22,7 @@
     <ScrollView
     xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:background="@color/bg_dark"
+    
     android:layout_height="0dp"
     android:layout_weight="1"
     android:fillViewport="true">
