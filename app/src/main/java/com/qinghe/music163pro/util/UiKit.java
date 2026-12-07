@@ -586,112 +586,26 @@ public final class UiKit {
     }
 
     /**
-     * 列表顶部「融入晕染」的渐隐遮罩（2026-12-07 定稿）。
+     * 列表顶部渐隐（2026-12-07 最终方案）。
      *
-     * <p><b>为什么用晕染色而不是黑色</b>：遮罩盖在卡片上，颜色必须和底下的主题光晕同源，
-     * 否则一眼就是一条灰黑横带。这里直接用 {@link ThemeGlowDrawable#deriveGlowColor} 的
-     * 派生色（降饱和提亮后的主题色），看起来是"卡片融进紫色光晕"。</p>
+     * <p>用 {@link com.qinghe.music163pro.widget.TopFadeMaskDrawable} 作为列表的 foreground，
+     * 通过 DST_OUT 把列表顶部的内容**真透明化**，露出底下带晕染的背景。
+     * 相比「盖一块颜色」的做法：没有色差、不会把卡片硬切断、颜色天然跟主题走。</p>
      *
-     * <p><b>位置必须跟随</b>：标题栏可上滑收起（{@code TitleBarCollapse} 改的是
-     * LayoutParams.height），收起后列表整体上移，遮罩若固定在创建时的位置就会停在页面中间。
-     * 所以每次列表重新布局都重算 topMargin。</p>
-     *
-     * <p><b>什么时候显示</b>：只有「列表能向上滚」且「列表顶部没顶到屏幕最上面」时才需要 ——
-     * 静止在第一屏时完全不显示，避免无谓地压暗第一张卡片。</p>
+     * <p>只作用在列表自身范围，因此不会压到标题栏/返回按钮，滚动与标题栏收起时也自动跟随。</p>
      */
-    public static void attachListTopFade(final android.app.Activity activity, final View list) {
-        if (activity == null || list == null) {
+    public static void attachListTopFade(android.app.Activity activity, View list) {
+        if (activity == null || !(list instanceof ViewGroup)) {
             return;
         }
-        final ViewGroup content = activity.findViewById(android.R.id.content);
-        if (content == null) {
+        ViewGroup group = (ViewGroup) list;
+        // 已经挂过就别重复挂
+        if (Boolean.TRUE.equals(group.getTag(com.qinghe.music163pro.R.id.tag_list_fade))) {
             return;
         }
-        final int fadeHeight = dp(activity, 20);
-        final int glow = com.qinghe.music163pro.widget.ThemeGlowDrawable.deriveGlowColor(COLOR_ACCENT);
-        // 遮罩要"看起来就是背景"，所以先按晕染在顶部的实际浓度(约 37%)把底色和光晕色混合，
-        // 再单独做 alpha 渐变 —— 这样顶部完全遮住时与背景同色，不会出现黑色横带。
-        final int topColor = androidx.core.graphics.ColorUtils.blendARGB(
-                COLOR_BG_SURFACE, glow, 0.37f);
-        final View fade = new View(activity);
-        fade.setBackground(new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{
-                        withAlpha(topColor, 0xFF),
-                        withAlpha(topColor, 0xC0),
-                        withAlpha(topColor, 0x60),
-                        withAlpha(topColor, 0x00)
-                }));
-        fade.setClickable(false);
-        fade.setFocusable(false);
-        fade.setAlpha(0f);
-        content.addView(fade, new android.widget.FrameLayout.LayoutParams(
-                android.widget.FrameLayout.LayoutParams.MATCH_PARENT, fadeHeight));
-
-        final Runnable sync = () -> {
-            if (list.getHeight() <= 0) {
-                return;
-            }
-            int[] listPos = new int[2];
-            int[] contentPos = new int[2];
-            list.getLocationInWindow(listPos);
-            content.getLocationInWindow(contentPos);
-            int listTop = listPos[1] - contentPos[1];
-            // 关键：左上角浮动返回按钮压在内容上，遮罩起点不能高于按钮底边，
-            // 否则紫色渐变会糊在按钮上（用户反馈「压在返回按钮上」）。
-            int reserved = 0;
-            try {
-                reserved = com.qinghe.music163pro.util.WatchBackButton
-                        .getReservedTopHeight(activity);
-            } catch (Throwable ignored) {
-            }
-            int top = Math.max(Math.max(0, listTop), reserved);
-            android.view.ViewGroup.LayoutParams raw = fade.getLayoutParams();
-            if (raw instanceof android.widget.FrameLayout.LayoutParams) {
-                android.widget.FrameLayout.LayoutParams lp =
-                        (android.widget.FrameLayout.LayoutParams) raw;
-                if (lp.topMargin != top) {
-                    lp.topMargin = top;
-                    fade.setLayoutParams(lp);
-                }
-            }
-            // 只要列表能向上滚，就说明顶部有内容会被遮住 —— 遮罩始终贴在列表顶部，
-            // 标题栏收起后列表上移到屏幕顶端，遮罩也跟着到顶（不固定在旧位置）
-            boolean need = list.canScrollVertically(-1);
-            float target = need ? 1f : 0f;
-            if (Math.abs(fade.getAlpha() - target) > 0.01f) {
-                fade.animate().alpha(target).setDuration(120).start();
-            }
-        };
-
-        content.post(sync);
-        // 标题栏收起/展开会让列表重新布局，必须跟着重算位置
-        list.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> sync.run());
-        bindFadeSync(list, sync);
-    }
-
-    /**
-     * 列表滚动时同步遮罩。
-     *
-     * <p>对 AbsListView **不能**用 {@code setOnScrollListener} —— 那是覆盖式的，会把页面
-     * 自己的滚动逻辑（加载更多、标题栏收起联动）顶掉。改用 View 级
-     * {@code setOnScrollChangeListener}（API 23+），监听列表自身滚动位置变化，
-     * 不占用列表的滚动回调，互不干扰。</p>
-     */
-    private static void bindFadeSync(View list, final Runnable sync) {
-        if (list instanceof androidx.recyclerview.widget.RecyclerView) {
-            ((androidx.recyclerview.widget.RecyclerView) list)
-                    .addOnScrollListener(new androidx.recyclerview.widget.RecyclerView.OnScrollListener() {
-                        @Override
-                        public void onScrolled(androidx.recyclerview.widget.RecyclerView v,
-                                               int dx, int dy) {
-                            sync.run();
-                        }
-                    });
-        }
-        // 统一再挂一个 View 级监听，覆盖所有列表类型
-        list.setOnScrollChangeListener(
-                (v, scrollX, scrollY, oldScrollX, oldScrollY) -> sync.run());
+        group.setTag(com.qinghe.music163pro.R.id.tag_list_fade, Boolean.TRUE);
+        group.setForeground(new com.qinghe.music163pro.widget.TopFadeMaskDrawable(
+                dp(activity, 26)));
     }
 
     /**
