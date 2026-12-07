@@ -51,9 +51,23 @@ public class UpdateActivity extends BaseWatchActivity {
     private String selectedUrl = null;
     private String targetVersionName = "";
 
+    // 2026-12-07 M3E：颜色跟随主题
+    private int onSurface;
+    private int onSurfaceVariant;
+    private int outline;
+    private int surfaceHigh;
+    private int surfaceCont;
+    private int errorColor;
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        onSurface = com.qinghe.music163pro.util.ThemeManager.onSurface(this);
+        onSurfaceVariant = com.qinghe.music163pro.util.ThemeManager.onSurfaceVariant(this);
+        outline = com.qinghe.music163pro.util.ThemeManager.surfaceContainerHigh(this);
+        surfaceHigh = com.qinghe.music163pro.util.ThemeManager.surfaceContainerHigh(this);
+        surfaceCont = com.qinghe.music163pro.util.ThemeManager.surfaceContainer(this);
+        errorColor = com.qinghe.music163pro.util.ThemeManager.resolveColor(this, com.qinghe.music163pro.R.attr.colorErrorRole, 0xFFFFB4AB);
 
         try {
             android.content.SharedPreferences prefs =
@@ -71,7 +85,7 @@ public class UpdateActivity extends BaseWatchActivity {
 
     private void buildUI() {
         ScrollView scrollView = new ScrollView(this);
-        scrollView.setBackgroundColor(0xFF212121);
+        scrollView.setBackgroundColor(surfaceCont);
         scrollView.setFillViewport(true);
 
         LinearLayout root = new LinearLayout(this);
@@ -79,7 +93,7 @@ public class UpdateActivity extends BaseWatchActivity {
         root.setGravity(Gravity.CENTER_HORIZONTAL);
         root.setPadding(px(16), px(24), px(16), px(20));
 
-        TextView tvTitle = makeText("发现新版本", 0xFFFFFFFF, px(20), true, Gravity.CENTER);
+        TextView tvTitle = makeText("发现新版本", onSurface, px(20), true, Gravity.CENTER);
         root.addView(tvTitle);
 
         root.addView(makeSpacer(px(10)));
@@ -94,11 +108,11 @@ public class UpdateActivity extends BaseWatchActivity {
 
         // 2026-11-21：更新源已改为自有仓库，恢复下载安装能力
         root.addView(makeText("选择下载源后可直接下载并安装更新",
-                0xFF888888, px(12), false, Gravity.CENTER));
+                onSurfaceVariant, px(12), false, Gravity.CENTER));
 
         root.addView(makeSpacer(px(10)));
 
-        TextView tvUpdateTitle = makeText("更新日志", 0xFFFFFFFF, px(16), true, Gravity.START);
+        TextView tvUpdateTitle = makeText("更新日志", onSurface, px(16), true, Gravity.START);
         root.addView(tvUpdateTitle);
 
         root.addView(makeSpacer(px(4)));
@@ -110,7 +124,7 @@ public class UpdateActivity extends BaseWatchActivity {
 
         // Hint
         tvSourceHint = makeText("选择下载源开始下载",
-                0xFF888888, px(12), false, Gravity.CENTER);
+                onSurfaceVariant, px(12), false, Gravity.CENTER);
         tvSourceHint.setVisibility(android.view.View.GONE);
         root.addView(tvSourceHint);
 
@@ -124,7 +138,7 @@ public class UpdateActivity extends BaseWatchActivity {
         root.addView(sourcesContainer);
 
         // Loading placeholder
-        TextView tvLoading = makeText("正在获取下载源...", 0xFF888888, px(14), false, Gravity.CENTER);
+        TextView tvLoading = makeText("正在获取下载源...", onSurfaceVariant, px(14), false, Gravity.CENTER);
         tvLoading.setTag("loading");
         sourcesContainer.addView(tvLoading);
 
@@ -143,7 +157,7 @@ public class UpdateActivity extends BaseWatchActivity {
         root.addView(makeSpacer(px(4)));
 
         // Progress text (hidden initially)
-        tvProgress = makeText("", 0xFF888888, px(13), false, Gravity.CENTER);
+        tvProgress = makeText("", onSurfaceVariant, px(13), false, Gravity.CENTER);
         tvProgress.setVisibility(android.view.View.GONE);
         root.addView(tvProgress);
 
@@ -155,7 +169,7 @@ public class UpdateActivity extends BaseWatchActivity {
         btnCancel.setTextColor(0xB3FFFFFF);
         btnCancel.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(15));
         btnCancel.setGravity(Gravity.CENTER);
-        btnCancel.setBackgroundColor(0xFF424242);
+        btnCancel.setBackgroundColor(surfaceHigh);
         LinearLayout.LayoutParams cancelParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         btnCancel.setLayoutParams(cancelParams);
@@ -241,7 +255,7 @@ public class UpdateActivity extends BaseWatchActivity {
             @Override
             public void onError(String error) {
                 sourcesContainer.removeAllViews();
-                TextView tvErr = makeText("获取下载源失败: " + error, 0xFFFF6666, px(13), false, Gravity.CENTER);
+                TextView tvErr = makeText("获取下载源失败: " + error, errorColor, px(13), false, Gravity.CENTER);
                 sourcesContainer.addView(tvErr);
             }
         });
@@ -250,7 +264,7 @@ public class UpdateActivity extends BaseWatchActivity {
     private void showSources(List<String> urls) {
         sourcesContainer.removeAllViews();
         if (urls == null || urls.isEmpty()) {
-            TextView tvErr = makeText("暂无可用下载源", 0xFF888888, px(14), false, Gravity.CENTER);
+            TextView tvErr = makeText("暂无可用下载源", onSurfaceVariant, px(14), false, Gravity.CENTER);
             sourcesContainer.addView(tvErr);
             return;
         }
@@ -266,7 +280,7 @@ public class UpdateActivity extends BaseWatchActivity {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setBackgroundColor(0xFF2D2D2D);
+            row.setBackgroundColor(outline);
             LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             rowParams.setMargins(0, 0, 0, px(6));
@@ -286,7 +300,7 @@ public class UpdateActivity extends BaseWatchActivity {
 
             TextView tvDomain = new TextView(this);
             tvDomain.setText(domain);
-            tvDomain.setTextColor(0xFFFFFFFF);
+            tvDomain.setTextColor(onSurface);
             tvDomain.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(14));
             tvDomain.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
             LinearLayout.LayoutParams domainParams = new LinearLayout.LayoutParams(0,

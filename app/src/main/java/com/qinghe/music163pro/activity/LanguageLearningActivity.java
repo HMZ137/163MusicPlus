@@ -35,9 +35,13 @@ public class LanguageLearningActivity extends BaseWatchActivity {
     private TextView tvStatsValue;
     private TextView tvTestState;
 
+    // 2026-12-07 M3E：颜色跟随主题
+    private int onSurface;
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        onSurface = com.qinghe.music163pro.util.ThemeManager.onSurface(this);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(com.qinghe.music163pro.util.UiKit.COLOR_BG_SURFACE);
@@ -55,7 +59,7 @@ public class LanguageLearningActivity extends BaseWatchActivity {
         com.qinghe.music163pro.util.WatchBackButton.applyTitleBarInset(this, titleBar);
         TextView title = new TextView(this);
         title.setText("高级歌词翻译");
-        title.setTextColor(0xFFFFFFFF);
+        title.setTextColor(onSurface);
         // 2026-11-28：标题字号与全站统一（@dimen/watch_title_text_size = 16sp）
         title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,
                 getResources().getDimensionPixelSize(R.dimen.watch_title_text_size));
@@ -200,7 +204,7 @@ titleParams.addRule(android.widget.RelativeLayout.ALIGN_PARENT_START);
     private TextView label(String text) {
         TextView tv = new TextView(this);
         tv.setText(text);
-        tv.setTextColor(0xFFFFFFFF);
+        tv.setTextColor(onSurface);
         tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, px(14));
         return tv;
     }

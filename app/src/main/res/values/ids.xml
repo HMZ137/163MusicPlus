@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 2026-12-07：UiKit.attachThemeGlow 用它标记「已叠过晕染」的根布局，避免重复叠加。 -->
+    <item name="tag_theme_glow" type="id" />
+</resources>

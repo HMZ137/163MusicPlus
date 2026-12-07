@@ -37,15 +37,24 @@ public class FeedbackActivity extends BaseWatchActivity {
     private String selectedCategory = CATEGORIES[0];
     private boolean submitting;
 
+    // 2026-12-07 M3E：颜色跟随主题
+    private int onSurface;
+    private int onSurfaceVariant;
+    private int surfaceCont;
+    private int surfaceHigh;
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        onSurface = com.qinghe.music163pro.util.ThemeManager.onSurface(this);
+        onSurfaceVariant = com.qinghe.music163pro.util.ThemeManager.onSurfaceVariant(this);
+        surfaceCont = com.qinghe.music163pro.util.ThemeManager.surfaceContainer(this);
+        surfaceHigh = com.qinghe.music163pro.util.ThemeManager.surfaceContainerHigh(this);
         buildUi();
     }
 
     private void buildUi() {
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(0xFF212121);
+        scroll.setBackgroundColor(surfaceCont);
         scroll.setFillViewport(true);
 
         LinearLayout root = new LinearLayout(this);
@@ -54,7 +63,7 @@ public class FeedbackActivity extends BaseWatchActivity {
 
         TextView title = new TextView(this);
         title.setText("意见反馈");
-        title.setTextColor(0xFFFFFFFF);
+        title.setTextColor(onSurface);
         title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, px(20));
         title.setTypeface(title.getTypeface(), android.graphics.Typeface.BOLD);
         title.setGravity(Gravity.CENTER);
@@ -64,11 +73,11 @@ public class FeedbackActivity extends BaseWatchActivity {
 
         // 分类行：点一下弹菜单选
         tvCategory = new TextView(this);
-        tvCategory.setTextColor(0xFFFFFFFF);
+        tvCategory.setTextColor(onSurface);
         tvCategory.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, px(14));
         tvCategory.setGravity(Gravity.CENTER_VERTICAL);
         tvCategory.setPadding(px(12), px(12), px(12), px(12));
-        tvCategory.setBackground(roundedBg(0xFF2D2D2D));
+        tvCategory.setBackground(roundedBg(surfaceHigh));
         tvCategory.setClickable(true);
         tvCategory.setFocusable(true);
         tvCategory.setOnClickListener(v -> pickCategory());
@@ -80,15 +89,15 @@ public class FeedbackActivity extends BaseWatchActivity {
         // 简述输入
         etMessage = new EditText(this);
         etMessage.setHint("简单描述一下问题（可留空）");
-        etMessage.setHintTextColor(0x66FFFFFF);
-        etMessage.setTextColor(0xFFFFFFFF);
+        etMessage.setHintTextColor(onSurfaceVariant);
+        etMessage.setTextColor(onSurface);
         etMessage.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, px(13));
         etMessage.setGravity(Gravity.TOP | Gravity.START);
         etMessage.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         etMessage.setMinLines(3);
         etMessage.setMaxLines(5);
         etMessage.setPadding(px(12), px(10), px(12), px(10));
-        etMessage.setBackground(roundedBg(0xFF2D2D2D));
+        etMessage.setBackground(roundedBg(surfaceHigh));
         root.addView(etMessage);
 
         addSpacer(root, px(10));
@@ -101,7 +110,7 @@ public class FeedbackActivity extends BaseWatchActivity {
 
         TextView logLabel = new TextView(this);
         logLabel.setText("附带运行日志");
-        logLabel.setTextColor(0xFFFFFFFF);
+        logLabel.setTextColor(onSurface);
         logLabel.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, px(14));
         logLabel.setLayoutParams(new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
@@ -117,7 +126,7 @@ public class FeedbackActivity extends BaseWatchActivity {
 
         TextView logHint = new TextView(this);
         logHint.setText("含机型、版本与最近操作记录；接口响应已截断，不含 Cookie");
-        logHint.setTextColor(0x80FFFFFF);
+        logHint.setTextColor(onSurfaceVariant);
         logHint.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, px(11));
         logHint.setPadding(px(12), 0, px(12), px(8));
         root.addView(logHint);
@@ -126,7 +135,7 @@ public class FeedbackActivity extends BaseWatchActivity {
 
         // 状态文字放按钮上方：放在按钮下方会超出 496px 屏高被裁掉
         tvStatus = new TextView(this);
-        tvStatus.setTextColor(0x99FFFFFF);
+        tvStatus.setTextColor(onSurfaceVariant);
         tvStatus.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, px(12));
         tvStatus.setGravity(Gravity.CENTER);
         root.addView(tvStatus);

@@ -29,20 +29,29 @@ public class DailyHistoryActivity extends BaseWatchActivity {
 
     private final List<String> dates = new java.util.ArrayList<>();
 
+    // 2026-12-07 M3E：颜色跟随主题
+    private int onSurface;
+    private int onSurfaceVariant;
+    private int surfaceCont;
+    private int surfaceHigh;
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        onSurface = com.qinghe.music163pro.util.ThemeManager.onSurface(this);
+        onSurfaceVariant = com.qinghe.music163pro.util.ThemeManager.onSurfaceVariant(this);
+        surfaceCont = com.qinghe.music163pro.util.ThemeManager.surfaceContainer(this);
+        surfaceHigh = com.qinghe.music163pro.util.ThemeManager.surfaceContainerHigh(this);
 
         dates.addAll(DailyRecommendHistory.listDates());
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(0xFF212121);
+        root.setBackgroundColor(surfaceCont);
         root.setPadding(px(10), px(10), px(10), px(10));
 
         TextView title = new TextView(this);
         title.setText("历史日推");
-        title.setTextColor(0xFFFFFFFF);
+        title.setTextColor(onSurface);
         title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, px(20));
         title.setTypeface(title.getTypeface(), android.graphics.Typeface.BOLD);
         title.setGravity(Gravity.CENTER);
@@ -50,7 +59,7 @@ public class DailyHistoryActivity extends BaseWatchActivity {
 
         TextView hint = new TextView(this);
         hint.setText("点日期查看当天的推荐");
-        hint.setTextColor(0x99FFFFFF);
+        hint.setTextColor(onSurfaceVariant);
         hint.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, px(12));
         hint.setGravity(Gravity.CENTER);
         hint.setPadding(0, px(6), 0, px(10));
@@ -83,10 +92,10 @@ public class DailyHistoryActivity extends BaseWatchActivity {
                     cell = new TextView(DailyHistoryActivity.this);
                     cell.setGravity(Gravity.CENTER);
                     cell.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, px(15));
-                    cell.setTextColor(0xFFFFFFFF);
+                    cell.setTextColor(onSurface);
                     android.graphics.drawable.GradientDrawable bg =
                             new android.graphics.drawable.GradientDrawable();
-                    bg.setColor(0xFF2D2D2D);
+                    bg.setColor(surfaceHigh);
                     bg.setCornerRadius(com.qinghe.music163pro.util.UiKit.dp(
                             DailyHistoryActivity.this, com.qinghe.music163pro.util.UiKit.DP_CARD_RADIUS));
                     cell.setBackground(bg);

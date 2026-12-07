@@ -54,7 +54,7 @@
                 android:inputType="textMultiLine"
                 android:padding="8dp"
                 android:textColor="?attr/colorOnSurface"
-                android:textColorHint="@color/text_disabled"
+                android:textColorHint="?attr/colorOnSurfaceVariant"
                 android:textSize="10sp" />
 
             <com.google.android.material.button.MaterialButton

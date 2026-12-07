@@ -35,6 +35,11 @@ public class AboutActivity extends BaseWatchActivity {
             + "界面按 320×360 级小屏重排，支持界面缩放与页面字号、主题配色与背景自定义。";
 
     private TextView overviewTextView;
+    // 2026-12-07 M3E：颜色全部跟随主题（原先写死白色/蓝色/分隔线灰）
+    private int onSurface;
+    private int onSurfaceVariant;
+    private int accent;
+    private int outline;
     private LinearLayout updateContainer;
 
     @Override
@@ -47,6 +52,11 @@ public class AboutActivity extends BaseWatchActivity {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         }
 
+        onSurface = com.qinghe.music163pro.util.ThemeManager.onSurface(this);
+        onSurfaceVariant = com.qinghe.music163pro.util.ThemeManager.onSurfaceVariant(this);
+        accent = com.qinghe.music163pro.util.UiKit.COLOR_ACCENT;
+        outline = com.qinghe.music163pro.util.ThemeManager.surfaceContainerHigh(this);
+
         // Build UI programmatically for DPI adaptation
         ScrollView scrollView = new ScrollView(this);
         scrollView.setBackgroundColor(com.qinghe.music163pro.util.UiKit.COLOR_BG_SURFACE);
@@ -57,7 +67,7 @@ public class AboutActivity extends BaseWatchActivity {
         content.setPadding(px(12), px(10), px(12), px(16));
 
         // Title
-        TextView theTitle = makeText("关于", 0xFFFFFFFF, px(22), true, Gravity.CENTER);
+        TextView theTitle = makeText("关于", onSurface, px(22), true, Gravity.CENTER);
         content.addView(theTitle);
         com.qinghe.music163pro.util.WatchBackButton.applyTitleBarInset(this, theTitle);
 
@@ -76,7 +86,7 @@ public class AboutActivity extends BaseWatchActivity {
 
         // App name
         infoCol.addView(makeSpacer(px(2)));
-        infoCol.addView(makeText("163MusicPlus", 0xFFFFFFFF, px(20), true, Gravity.CENTER));
+        infoCol.addView(makeText("163MusicPlus", onSurface, px(20), true, Gravity.CENTER));
 
         // Version
         infoCol.addView(makeSpacer(px(4)));
@@ -84,15 +94,14 @@ public class AboutActivity extends BaseWatchActivity {
         try {
             versionName = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Exception ignored) {}
-        infoCol.addView(makeText("版本: " + versionName, com.qinghe.music163pro.util.UiKit.COLOR_TEXT_MUTED, px(16), false, Gravity.CENTER));
+        infoCol.addView(makeText("版本: " + versionName, onSurfaceVariant, px(16), false, Gravity.CENTER));
 
         // Developer
         infoCol.addView(makeSpacer(px(4)));
-        content.addView(makeText("开发者: Qinghe（上游）· HMZ137（本修改版）",
-                com.qinghe.music163pro.util.UiKit.COLOR_TEXT_MUTED, px(16), false, Gravity.CENTER));
+        infoCol.addView(makeText("Qinghe（上游）· HMZ137",
+                onSurfaceVariant, px(16), false, Gravity.CENTER));
         infoCol.addView(makeSpacer(px(4)));
-        content.addView(makeText("官网: ", com.qinghe.music163pro.util.UiKit.COLOR_TEXT_MUTED, px(16), false, Gravity.CENTER));
-        TextView linkTv = makeText("https://163.imoow.com", 0xFF5599CC, px(16), false, Gravity.CENTER);
+        TextView linkTv = makeText("https://163.imoow.com", accent, px(16), false, Gravity.CENTER);
         Linkify.addLinks(linkTv, Linkify.WEB_URLS);
         infoCol.addView(linkTv);
 
@@ -102,9 +111,9 @@ public class AboutActivity extends BaseWatchActivity {
 
         // Description
         content.addView(makeSpacer(px(8)));
-        content.addView(makeText("软件概述", 0xFFFFFFFF, px(18), true, Gravity.START));
+        content.addView(makeText("软件概述", onSurface, px(18), true, Gravity.START));
         content.addView(makeSpacer(px(4)));
-        overviewTextView = makeText(OVERVIEW, com.qinghe.music163pro.util.UiKit.COLOR_TEXT_MUTED, px(15), false, Gravity.START);
+        overviewTextView = makeText(OVERVIEW, onSurfaceVariant, px(15), false, Gravity.START);
         content.addView(overviewTextView);
 
         // Divider
@@ -113,18 +122,18 @@ public class AboutActivity extends BaseWatchActivity {
 
         // Feedback section
         content.addView(makeSpacer(px(8)));
-        content.addView(makeText("问题反馈", 0xFFFFFFFF, px(18), true, Gravity.START));
+        content.addView(makeText("问题反馈", onSurface, px(18), true, Gravity.START));
         content.addView(makeSpacer(px(4)));
         content.addView(makeText("遇到问题或有建议，欢迎通过以下方式反馈：",
-                com.qinghe.music163pro.util.UiKit.COLOR_TEXT_MUTED, px(14), false, Gravity.START));
+                onSurfaceVariant, px(14), false, Gravity.START));
         content.addView(makeSpacer(px(6)));
         // Email row
         content.addView(makeIconTextRow(R.drawable.ic_email, "邮箱：soupcomein@outlook.com",
-                0xFF5599CC, px(14), true));
+                accent, px(14), true));
         content.addView(makeSpacer(px(4)));
         // QQ row
         content.addView(makeIconTextRow(R.drawable.ic_chat_bubble, "QQ：3686072365",
-                0xFF5599CC, px(14), false));
+                accent, px(14), false));
 
         // Divider
         content.addView(makeSpacer(px(8)));
@@ -167,11 +176,11 @@ public class AboutActivity extends BaseWatchActivity {
         updateContainer.addView(makeSpacer(px(8)));
         updateContainer.addView(makeText(
                 version == null || version.isEmpty() ? "最新改动" : version + " 更新内容",
-                0xFFFFFFFF, px(18), true, Gravity.START));
+                onSurface, px(18), true, Gravity.START));
         updateContainer.addView(makeSpacer(px(4)));
 
         String body = formatNotes(notes);
-        updateContainer.addView(makeText(body, com.qinghe.music163pro.util.UiKit.COLOR_TEXT_MUTED, px(15), false, Gravity.START));
+        updateContainer.addView(makeText(body, onSurfaceVariant, px(15), false, Gravity.START));
     }
 
     private String formatNotes(String notes) {
@@ -256,7 +265,7 @@ public class AboutActivity extends BaseWatchActivity {
 
     private android.view.View makeDivider() {
         android.view.View divider = new android.view.View(this);
-        divider.setBackgroundColor(0xFF2D2D2D);
+        divider.setBackgroundColor(outline);
         divider.setLayoutParams(new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, px(1)));
         return divider;

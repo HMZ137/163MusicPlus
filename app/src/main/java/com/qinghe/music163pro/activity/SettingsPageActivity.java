@@ -26,9 +26,16 @@ public class SettingsPageActivity extends BaseWatchActivity {
     private LinearLayout container;
     private String page;
 
+    // 2026-12-07 M3E：颜色跟随主题
+    private int onSurface;
+    private int onSurfaceVariant;
+    private int surfaceHigh;
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        onSurface = com.qinghe.music163pro.util.ThemeManager.onSurface(this);
+        onSurfaceVariant = com.qinghe.music163pro.util.ThemeManager.onSurfaceVariant(this);
+        surfaceHigh = com.qinghe.music163pro.util.ThemeManager.surfaceContainerHigh(this);
         page = getIntent().getStringExtra(EXTRA_PAGE);
         if (page == null) page = "appearance";
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
@@ -691,7 +698,7 @@ public class SettingsPageActivity extends BaseWatchActivity {
 
         TextView title = new TextView(this);
         title.setText("小提示");
-        title.setTextColor(0xFFFFFFFF);
+        title.setTextColor(onSurface);
         title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 16);
         title.setTypeface(title.getTypeface(), android.graphics.Typeface.BOLD);
         card.addView(title);
@@ -709,7 +716,7 @@ public class SettingsPageActivity extends BaseWatchActivity {
 
         final TextView countdown = new TextView(this);
         countdown.setText("5 秒后可关闭");
-        countdown.setTextColor(0xFF888888);
+        countdown.setTextColor(onSurfaceVariant);
         countdown.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12);
         countdown.setGravity(android.view.Gravity.CENTER);
         android.widget.LinearLayout.LayoutParams cLp = new android.widget.LinearLayout.LayoutParams(
@@ -1048,10 +1055,10 @@ public class SettingsPageActivity extends BaseWatchActivity {
             return rowBackgroundState.newDrawable(getResources());
         }
         android.graphics.drawable.GradientDrawable body = new android.graphics.drawable.GradientDrawable();
-        body.setColor(0xFF1E1F24);
+        body.setColor(surfaceHigh);
         body.setCornerRadius(dpToPx(20));
         android.graphics.drawable.GradientDrawable mask = new android.graphics.drawable.GradientDrawable();
-        mask.setColor(0xFFFFFFFF);
+        mask.setColor(onSurface);
         mask.setCornerRadius(dpToPx(20));
         android.graphics.drawable.RippleDrawable ripple =
                 new android.graphics.drawable.RippleDrawable(

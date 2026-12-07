@@ -12,9 +12,17 @@ import android.widget.TextView;
 
 public class OpenSourceActivity extends BaseWatchActivity {
 
+    // 2026-12-07 M3E：颜色跟随主题
+    private int onSurface;
+    private int accent;
+    private int outline;
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        onSurface = com.qinghe.music163pro.util.ThemeManager.onSurface(this);
+        accent = com.qinghe.music163pro.util.UiKit.COLOR_ACCENT;
+        outline = com.qinghe.music163pro.util.ThemeManager.surfaceContainerHigh(this);
 
         SharedPreferences prefs = getSharedPreferences("music163_settings", MODE_PRIVATE);
         if (prefs.getBoolean("keep_screen_on", false)) {
@@ -29,7 +37,7 @@ public class OpenSourceActivity extends BaseWatchActivity {
         content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(px(12), px(10), px(12), px(16));
 
-        TextView theTitle = makeText("开源", 0xFFFFFFFF, px(22), true, Gravity.CENTER);
+        TextView theTitle = makeText("开源", onSurface, px(22), true, Gravity.CENTER);
         content.addView(theTitle);
         com.qinghe.music163pro.util.WatchBackButton.applyTitleBarInset(this, theTitle);
         content.addView(makeSpacer(px(8)));
@@ -65,11 +73,11 @@ public class OpenSourceActivity extends BaseWatchActivity {
         content.addView(makeSpacer(px(8)));
         content.addView(makeDivider());
         content.addView(makeSpacer(px(8)));
-        content.addView(makeText(name, 0xFFFFFFFF, px(18), true, Gravity.START));
+        content.addView(makeText(name, onSurface, px(18), true, Gravity.START));
         content.addView(makeSpacer(px(4)));
         content.addView(makeText(developer, com.qinghe.music163pro.util.UiKit.COLOR_TEXT_MUTED, px(15), false, Gravity.START));
         content.addView(makeSpacer(px(2)));
-        TextView linkTv = makeText(githubUrl, 0xFF5599CC, px(15), false, Gravity.START);
+        TextView linkTv = makeText(githubUrl, accent, px(15), false, Gravity.START);
         Linkify.addLinks(linkTv, Linkify.WEB_URLS);
         content.addView(linkTv);
     }
@@ -98,7 +106,7 @@ public class OpenSourceActivity extends BaseWatchActivity {
 
     private android.view.View makeDivider() {
         android.view.View divider = new android.view.View(this);
-        divider.setBackgroundColor(0xFF2D2D2D);
+        divider.setBackgroundColor(outline);
         divider.setLayoutParams(new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, px(1)));
         return divider;

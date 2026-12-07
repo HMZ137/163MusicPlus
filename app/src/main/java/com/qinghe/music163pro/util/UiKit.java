@@ -553,6 +553,36 @@ public final class UiKit {
     }
 
     /**
+     * 给页面根布局叠一层「主题色晕染」（2026-12-07）。
+     *
+     * <p>晕染是半透明径向渐变，所以纯色底、背景图底都能叠；已有 LayerDrawable
+     * （可能已经叠过）和带状态的 RippleDrawable 直接跳过，避免重复或丢状态。</p>
+     *
+     * <p>结构是 LayerDrawable：原背景在下、晕染在上、内容仍在两者之上，
+     * 因此不影响任何可读性。</p>
+     */
+    public static void attachThemeGlow(View root) {
+        if (root == null) {
+            return;
+        }
+        if (Boolean.TRUE.equals(root.getTag(com.qinghe.music163pro.R.id.tag_theme_glow))) {
+            return;
+        }
+        android.graphics.drawable.Drawable bg = root.getBackground();
+        if (bg instanceof android.graphics.drawable.LayerDrawable
+                || bg instanceof android.graphics.drawable.RippleDrawable) {
+            return;
+        }
+        android.graphics.drawable.Drawable glow =
+                new com.qinghe.music163pro.widget.ThemeGlowDrawable(COLOR_ACCENT);
+        android.graphics.drawable.Drawable newBg = bg == null ? glow
+                : new android.graphics.drawable.LayerDrawable(
+                        new android.graphics.drawable.Drawable[]{bg, glow});
+        root.setBackground(newBg);
+        root.setTag(com.qinghe.music163pro.R.id.tag_theme_glow, Boolean.TRUE);
+    }
+
+    /**
      * 把 XML 里的 {@code ?attr/selectableItemBackground} 等效地应用到代码创建的视图上
      * （纯文字标签没有底衬，仍需要按下涟漪作为反馈）。
      */

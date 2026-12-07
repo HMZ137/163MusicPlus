@@ -81,9 +81,18 @@ public class SongRecognitionActivity extends BaseWatchActivity {
     private Runnable countdownRunnable;
     private boolean pausedPlaybackForRecognition = false;
 
+    // 2026-12-07 M3E：颜色跟随主题
+    private int errorColor;
+    private int onSurface;
+    private int surfaceCont;
+    private int surfaceHigh;
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        errorColor = com.qinghe.music163pro.util.ThemeManager.resolveColor(this, com.qinghe.music163pro.R.attr.colorErrorRole, 0xFFFFB4AB);
+        onSurface = com.qinghe.music163pro.util.ThemeManager.onSurface(this);
+        surfaceCont = com.qinghe.music163pro.util.ThemeManager.surfaceContainer(this);
+        surfaceHigh = com.qinghe.music163pro.util.ThemeManager.surfaceContainerHigh(this);
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         if (prefs.getBoolean("keep_screen_on", false)) {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -103,7 +112,7 @@ public class SongRecognitionActivity extends BaseWatchActivity {
 
     private void buildUi() {
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(0xFF212121);
+        scroll.setBackgroundColor(surfaceCont);
         scroll.setFillViewport(true);
 
         LinearLayout root = new LinearLayout(this);
@@ -113,7 +122,7 @@ public class SongRecognitionActivity extends BaseWatchActivity {
 
         TextView title = new TextView(this);
         title.setText("听歌识曲");
-        title.setTextColor(0xFFFFFFFF);
+        title.setTextColor(onSurface);
         title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, px(20));
         title.setTypeface(title.getTypeface(), Typeface.BOLD);
         title.setGravity(Gravity.CENTER);
@@ -150,7 +159,7 @@ public class SongRecognitionActivity extends BaseWatchActivity {
         addSpacer(btnRecord, px(10));
 
         tvRecordLabel = new TextView(this);
-        tvRecordLabel.setTextColor(0xFFFFFFFF);
+        tvRecordLabel.setTextColor(onSurface);
         tvRecordLabel.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, px(15));
         tvRecordLabel.setTypeface(tvRecordLabel.getTypeface(), Typeface.BOLD);
         tvRecordLabel.setGravity(Gravity.CENTER);
@@ -487,7 +496,7 @@ public class SongRecognitionActivity extends BaseWatchActivity {
         isRecognizing = true;
         handler.removeCallbacks(countdownRunnable);
         stopAudioRecordAsync();
-        setCircleButtonState(0xFF616161, false, "处理中");
+        setCircleButtonState(surfaceHigh, false, "处理中");
         if (isAutoMode()) {
             tvHint.setText("正在停止自动识别");
             tvStatus.setText("请稍候...");
@@ -559,19 +568,19 @@ public class SongRecognitionActivity extends BaseWatchActivity {
     }
 
     private void updateManualRecordingUi(int remainingSeconds) {
-        setCircleButtonState(0xFFD32F2F, true, "结束录音");
+        setCircleButtonState(errorColor, true, "结束录音");
         tvHint.setText("请让手表靠近声源\n录音时已暂停手表播放");
         tvStatus.setText("录音中 " + remainingSeconds + "s");
     }
 
     private void updateAutoRecordingUi() {
-        setCircleButtonState(0xFFD32F2F, true, "停止识别");
+        setCircleButtonState(errorColor, true, "停止识别");
         tvHint.setText("正在持续监听\n4/8/12 秒递进识别，命中即停");
         tvStatus.setText("自动识别中，等待结果...");
     }
 
     private void updateProcessingUi() {
-        setCircleButtonState(0xFF616161, false, "识别中");
+        setCircleButtonState(surfaceHigh, false, "识别中");
         tvHint.setText("正在生成指纹并请求接口");
         tvStatus.setText("请稍候...");
     }

@@ -10,6 +10,7 @@ import androidx.appcompat.app.AppCompatActivity;
 
 import com.google.android.material.button.MaterialButton;
 import com.qinghe.music163pro.R;
+import com.qinghe.music163pro.util.UiKit;
 import com.qinghe.music163pro.util.UiScale;
 import com.qinghe.music163pro.util.WatchBackButton;
 import com.qinghe.music163pro.util.WatchUiUtils;
@@ -135,6 +136,11 @@ public abstract class BaseWatchActivity extends AppCompatActivity {
             }
         } catch (Throwable ignored) {
         }
+        // 2026-12-07：主题色晕染放最后，避免被前面的背景处理覆盖
+        try {
+            applyThemeGlow();
+        } catch (Throwable ignored) {
+        }
     }
 
     /** 递归给所有 TextView 挂字体（自定义字体功能用）。 */
@@ -179,6 +185,37 @@ public abstract class BaseWatchActivity extends AppCompatActivity {
         super.setContentView(view, params);
         attachBackButton();
         applyScrollBottomInset();
+    }
+
+    /**
+     * 页面是否需要顶部主题色晕染。默认开启；主播放页自带封面/自定义背景体系，返回 false。
+     */
+    protected boolean shouldApplyThemeGlow() {
+        return true;
+    }
+
+    /**
+     * 2026-12-07：给页面叠一层由主题色派生的顶部晕染（详见 {@link UiKit#attachThemeGlow}）。
+     *
+     * <p>必须在 {@code onPostCreate} 的**最后**调用：前面可能因为「二级页面背景」把
+     * 根布局背景清空、改铺到 content 上，先加会被抹掉。</p>
+     */
+    private void applyThemeGlow() {
+        if (!shouldApplyThemeGlow()) {
+            return;
+        }
+        View content = findViewById(android.R.id.content);
+        if (!(content instanceof ViewGroup)) {
+            return;
+        }
+        ViewGroup vg = (ViewGroup) content;
+        if (vg.getChildCount() == 0) {
+            return;
+        }
+        View pageRoot = vg.getChildAt(0);
+        // 背景图铺在 content 上时叠 content（盖住整页）；否则叠根布局
+        View target = content.getBackground() != null ? content : pageRoot;
+        UiKit.attachThemeGlow(target);
     }
 
     /**
