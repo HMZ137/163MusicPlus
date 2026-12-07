@@ -245,9 +245,9 @@ public final class UiKit {
                 new com.google.android.material.card.MaterialCardView(c);
         // 2026-12-07 玻璃质感：卡片保持约 82% 不透明，让页面底层的主题色晕染透上来，
         // 再叠一圈 10% 白描边模拟玻璃反光边。文字对比度仍由 onSurface 保证。
-        card.setCardBackgroundColor(withAlpha(COLOR_CARD, 0xD2));
+        card.setCardBackgroundColor(withAlpha(COLOR_CARD, 0xA8));
         card.setStrokeWidth(dp(c, 1));
-        card.setStrokeColor(withAlpha(0xFFFFFFFF, 0x1C));
+        card.setStrokeColor(withAlpha(0xFFFFFFFF, 0x2A));
         card.setRadius(dp(c, DP_CARD_RADIUS));
         card.setCardElevation(0f);
         card.setUseCompatPadding(false);
