@@ -601,6 +601,8 @@ public class SettingsPageActivity extends BaseWatchActivity {
         // 2026-11-29：「更新方式」已移到「数据与工具」页，这里是关于页不再重复。
         addRow("帮助", "使用说明", () ->
                 startActivity(new Intent(this, HelpActivity.class)));
+        addRow("意见反馈", "问题分类 + 一句话描述", () ->
+                startActivity(new Intent(this, FeedbackActivity.class)));
         addRow("关于", "版本信息与作者", () ->
                 startActivity(new Intent(this, AboutActivity.class)));
         addRow("开源信息", "第三方库许可", () ->
