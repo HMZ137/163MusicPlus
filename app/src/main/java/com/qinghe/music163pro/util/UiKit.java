@@ -586,69 +586,102 @@ public final class UiKit {
     }
 
     /**
-     * 给列表加「靠近标题栏时自动淡出」的效果（2026-12-07）。
+     * 在列表顶部盖一条「渐隐遮罩」，让滚到标题栏下的卡片逐渐融入背景（2026-12-07）。
      *
-     * <p>做法是**改列表项自身的 alpha**（不是盖一层渐变遮罩）：
-     * item 顶部越靠近列表上沿（即标题栏下沿），alpha 越低，滚出 32dp 后完全实体。
-     * 这样卡片是"自己淡出"的，底下的晕染/背景自然透出来，不会出现一条生硬的暗带。</p>
+     * <p>关键点是**遮罩颜色要和它所在位置的背景接近**，否则会看出明显的一条暗带。
+     * 这里用「页面底色 + 少量主题色」混出顶部色（模拟底层晕染在该处的观感），
+     * 再渐变为全透明；高度只有 18dp，配合半透明玻璃卡片过渡非常轻微。</p>
      *
-     * <p>RecyclerView 与 AbsListView 都支持；ViewPager2 内部横滑的 RecyclerView
-     * 不能当列表处理，由调用方负责跳过。</p>
+     * <p>遮罩加在 content(FrameLayout) 最上层，位置用列表的实际屏幕坐标算，
+     * 因此不会盖住标题栏，也不依赖具体页面布局。</p>
      */
-    public static void attachListFade(ViewGroup list) {
-        if (list == null) {
+    public static void attachListTopFade(android.app.Activity activity, View list) {
+        if (activity == null || list == null) {
             return;
         }
-        final int fadeH = dp(list.getContext(), 24);
-        if (list instanceof androidx.recyclerview.widget.RecyclerView) {
-            final androidx.recyclerview.widget.RecyclerView rv =
-                    (androidx.recyclerview.widget.RecyclerView) list;
-            rv.addOnScrollListener(new androidx.recyclerview.widget.RecyclerView.OnScrollListener() {
-                @Override
-                public void onScrolled(androidx.recyclerview.widget.RecyclerView v,
-                                       int dx, int dy) {
-                    applyItemFade(v, fadeH);
-                }
-            });
-            rv.post(() -> applyItemFade(rv, fadeH));
-        } else if (list instanceof android.widget.AbsListView) {
-            final android.widget.AbsListView lv = (android.widget.AbsListView) list;
-            lv.setOnScrollListener(new android.widget.AbsListView.OnScrollListener() {
-                @Override
-                public void onScrollStateChanged(android.widget.AbsListView view, int state) {
-                }
+        final ViewGroup content = activity.findViewById(android.R.id.content);
+        if (content == null) {
+            return;
+        }
+        content.post(() -> {
+            int[] listPos = new int[2];
+            int[] contentPos = new int[2];
+            try {
+                list.getLocationInWindow(listPos);
+                content.getLocationInWindow(contentPos);
+            } catch (Throwable t) {
+                return;
+            }
+            int top = listPos[1] - contentPos[1];
+            if (top < 0 || list.getHeight() <= 0) {
+                return;
+            }
+            int h = Math.min(dp(activity, 20), list.getHeight() / 3);
+            if (h <= 0) {
+                return;
+            }
+            // 顶部色 = 页面底色混一点主题色，尽量贴合底下的晕染，避免出现灰色横带
+            int base = COLOR_BG_SURFACE;
+            int topColor = androidx.core.graphics.ColorUtils.blendARGB(base, COLOR_ACCENT, 0.10f);
+            GradientDrawable g = new GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{
+                            withAlpha(topColor, 0xE8),
+                            withAlpha(topColor, 0xA8),
+                            withAlpha(topColor, 0x38),
+                            withAlpha(topColor, 0x00)
+                    });
+            View fade = new View(activity);
+            fade.setBackground(g);
+            fade.setClickable(false);
+            fade.setFocusable(false);
+            android.widget.FrameLayout.LayoutParams lp =
+                    new android.widget.FrameLayout.LayoutParams(
+                            android.widget.FrameLayout.LayoutParams.MATCH_PARENT, h);
+            lp.topMargin = top;
+            fade.setLayoutParams(lp);
+            content.addView(fade);
 
-                @Override
-                public void onScroll(android.widget.AbsListView view, int first,
-                                     int visible, int total) {
-                    applyItemFade(view, fadeH);
-                }
-            });
-            lv.post(() -> applyItemFade(lv, fadeH));
+            // 列表停在顶部时不需要过渡（内容本来就从顶上开始），隐藏遮罩；
+            // 一旦能向上滚，说明有卡片将被标题栏遮住，再淡入。
+            fade.setAlpha(list.canScrollVertically(-1) ? 1f : 0f);
+            bindFadeVisibility(list, fade);
+        });
+    }
+
+    /** 列表滚动时同步遮罩的显隐（带 120ms 过渡，避免开关生硬）。 */
+    private static void bindFadeVisibility(View list, final View fade) {
+        if (list instanceof androidx.recyclerview.widget.RecyclerView) {
+            ((androidx.recyclerview.widget.RecyclerView) list)
+                    .addOnScrollListener(new androidx.recyclerview.widget.RecyclerView.OnScrollListener() {
+                        @Override
+                        public void onScrolled(androidx.recyclerview.widget.RecyclerView v,
+                                               int dx, int dy) {
+                            updateFade(v, fade);
+                        }
+                    });
+        } else if (list instanceof android.widget.AbsListView) {
+            ((android.widget.AbsListView) list)
+                    .setOnScrollListener(new android.widget.AbsListView.OnScrollListener() {
+                        @Override
+                        public void onScrollStateChanged(android.widget.AbsListView v, int s) {
+                            updateFade(v, fade);
+                        }
+
+                        @Override
+                        public void onScroll(android.widget.AbsListView v, int f, int vis, int t) {
+                            updateFade(v, fade);
+                        }
+                    });
         }
     }
 
-    /** 按 item 顶部与列表上沿的距离计算 alpha。 */
-    private static void applyItemFade(ViewGroup list, int fadeH) {
-        int padTop = list.getPaddingTop();
-        for (int i = 0; i < list.getChildCount(); i++) {
-            View child = list.getChildAt(i);
-            if (child == null) {
-                continue;
-            }
-            int relativeTop = child.getTop() - padTop;
-            float alpha;
-            if (relativeTop >= 0) {
-                // 完整落在列表可视区内 —— 不动它
-                alpha = 1f;
-            } else {
-                // 正在向上滚出（被标题栏遮住）—— 越往上越淡，最低 0.1
-                alpha = Math.max(0.10f, 1f + relativeTop / (float) fadeH);
-            }
-            if (Math.abs(child.getAlpha() - alpha) > 0.01f) {
-                child.setAlpha(alpha);
-            }
+    private static void updateFade(View list, View fade) {
+        float target = list.canScrollVertically(-1) ? 1f : 0f;
+        if (Math.abs(fade.getAlpha() - target) < 0.01f) {
+            return;
         }
+        fade.animate().alpha(target).setDuration(120).start();
     }
 
     /**

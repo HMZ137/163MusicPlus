@@ -213,22 +213,25 @@ public abstract class BaseWatchActivity extends AppCompatActivity {
         if (!(content instanceof ViewGroup)) {
             return;
         }
-        content.post(() -> attachFadesToLists(content));
-        content.postDelayed(() -> attachFadesToLists(content), 600);
+        content.post(() -> attachTopFadeToLists(content));
+        content.postDelayed(() -> attachTopFadeToLists(content), 600);
     }
 
-    private void attachFadesToLists(View root) {
+    private void attachTopFadeToLists(View root) {
         List<ViewGroup> lists = new ArrayList<>();
         collectLists(root, lists);
-        for (ViewGroup list : lists) {
-            if (Boolean.TRUE.equals(list.getTag(R.id.tag_list_fade))) {
-                continue;
-            }
-            list.setTag(R.id.tag_list_fade, Boolean.TRUE);
-            try {
-                UiKit.attachListFade(list);
-            } catch (Throwable ignored) {
-            }
+        if (lists.isEmpty()) {
+            return;
+        }
+        // 只给最上面那个列表盖遮罩（一页通常只有一个主列表）
+        ViewGroup list = lists.get(0);
+        if (Boolean.TRUE.equals(list.getTag(R.id.tag_list_fade))) {
+            return;
+        }
+        list.setTag(R.id.tag_list_fade, Boolean.TRUE);
+        try {
+            UiKit.attachListTopFade(this, list);
+        } catch (Throwable ignored) {
         }
     }
 
