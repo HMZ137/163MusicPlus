@@ -124,6 +124,15 @@ public class FeedbackActivity extends BaseWatchActivity {
 
         addSpacer(root, px(8));
 
+        // 状态文字放按钮上方：放在按钮下方会超出 496px 屏高被裁掉
+        tvStatus = new TextView(this);
+        tvStatus.setTextColor(0x99FFFFFF);
+        tvStatus.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, px(12));
+        tvStatus.setGravity(Gravity.CENTER);
+        root.addView(tvStatus);
+
+        addSpacer(root, px(6));
+
         tvSubmit = new TextView(this);
         tvSubmit.setText("提交反馈");
         tvSubmit.setTextColor(0xFF000000);
@@ -138,14 +147,6 @@ public class FeedbackActivity extends BaseWatchActivity {
         tvSubmit.setFocusable(true);
         tvSubmit.setOnClickListener(v -> submit());
         root.addView(tvSubmit);
-
-        addSpacer(root, px(8));
-
-        tvStatus = new TextView(this);
-        tvStatus.setTextColor(0x99FFFFFF);
-        tvStatus.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, px(12));
-        tvStatus.setGravity(Gravity.CENTER);
-        root.addView(tvStatus);
 
         if (!FeedbackSender.isConfigured()) {
             tvStatus.setText("反馈服务未配置，暂不可提交");

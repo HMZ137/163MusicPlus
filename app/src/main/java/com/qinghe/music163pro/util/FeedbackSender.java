@@ -39,10 +39,10 @@ public final class FeedbackSender {
      */
     public static final String ENDPOINT = "https://forminit.com/f/m1f3n9hzx01";
 
-    /** 日志最多带多少字节（取文件末尾，够定位问题又不至于超出表单限制）。 */
+    /** 日志最多带多少字节（读文件末尾）。 */
     private static final int LOG_TAIL_BYTES = 8 * 1024;
-    /** API 响应体保留字符数（超出截断，避免泄露歌单名/昵称等）。 */
-    private static final int RESPONSE_KEEP_CHARS = 200;
+    /** 日志字段最终字符上限（Forminit 单字段约 5KB 限制，留足余量）。 */
+    private static final int LOG_MAX_CHARS = 4000;
     private static final int CONNECT_TIMEOUT_MS = 15000;
     private static final int READ_TIMEOUT_MS = 30000;
 
@@ -110,6 +110,9 @@ public final class FeedbackSender {
                 if (code >= 200 && code < 300) {
                     MAIN.post(callback::onSuccess);
                 } else {
+                    // 把服务端错误体记下来，便于定位字段/格式问题
+                    String detail = readErrorStream(conn);
+                    MusicLog.w(TAG, "反馈被拒 HTTP " + code + ": " + detail);
                     String msg = "提交失败（HTTP " + code + "）";
                     MAIN.post(() -> callback.onError(msg));
                 }
@@ -123,6 +126,33 @@ public final class FeedbackSender {
                 }
             }
         }).start();
+    }
+
+    /** 读取错误响应体（失败时服务端会给出具体原因）。 */
+    private static String readErrorStream(HttpURLConnection conn) {
+        java.io.InputStream err = null;
+        try {
+            err = conn.getErrorStream();
+            if (err == null) {
+                return "";
+            }
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[1024];
+            int n;
+            while ((n = err.read(buf)) != -1 && bos.size() < 4096) {
+                bos.write(buf, 0, n);
+            }
+            return new String(bos.toByteArray(), "UTF-8");
+        } catch (Exception e) {
+            return "";
+        } finally {
+            if (err != null) {
+                try {
+                    err.close();
+                } catch (Exception ignored) {
+                }
+            }
+        }
     }
 
     /** 追加一个 text block；值为空则跳过（Forminit 空值字段无意义）。 */
@@ -191,25 +221,29 @@ public final class FeedbackSender {
     }
 
     /**
-     * 日志脱敏：{@link MusicLog#api} 会写入完整响应体，里面可能有歌单名、用户昵称等。
-     * 这里把「响应:」续行截断到前 {@value #RESPONSE_KEEP_CHARS} 字符 ——
-     * 保留接口结构便于排障，又不至于把整份用户数据传出去。
+     * 日志脱敏 + 截断。
+     *
+     * <p>{@link MusicLog#api} 会写入完整响应体（含歌单、歌曲详情等），既超长又涉及隐私：
+     * ① 整行丢弃「响应:」续行；② 内联在 [API] 行里的响应也替换成占位；
+     * ③ 最终硬裁剪到 {@value #LOG_MAX_CHARS} 字符（Forminit 单字段约 5KB 上限）。</p>
      */
     private static String redact(String log) {
         StringBuilder sb = new StringBuilder(log.length());
         for (String line : log.split("\n", -1)) {
-            if (line.trim().startsWith("响应:")) {
-                String indent = line.substring(0, line.length() - line.trim().length());
-                String body = line.trim();
-                if (body.length() > RESPONSE_KEEP_CHARS) {
-                    body = body.substring(0, RESPONSE_KEEP_CHARS) + "…(已截断)";
-                }
-                sb.append(indent).append(body);
-            } else {
-                sb.append(line);
+            String trimmed = line.trim();
+            if (trimmed.startsWith("响应:")) {
+                continue;   // 响应体整行丢弃
             }
-            sb.append('\n');
+            int idx = line.indexOf("响应:");
+            if (idx >= 0) {
+                line = line.substring(0, idx) + "响应: (已省略)";
+            }
+            sb.append(line).append('\n');
         }
-        return sb.toString();
+        String out = sb.toString();
+        if (out.length() > LOG_MAX_CHARS) {
+            out = "…(前略)\n" + out.substring(out.length() - LOG_MAX_CHARS);
+        }
+        return out;
     }
 }
