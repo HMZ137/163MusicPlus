@@ -31,6 +31,7 @@ public final class TopFadeMaskDrawable extends Drawable {
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final int fadeHeight;
+    private int maskAlpha = 255;
 
     public TopFadeMaskDrawable(int fadeHeightPx) {
         this.fadeHeight = Math.max(1, fadeHeightPx);
@@ -60,8 +61,13 @@ public final class TopFadeMaskDrawable extends Drawable {
 
     @Override
     public void setAlpha(int alpha) {
+        this.maskAlpha = alpha;
         paint.setAlpha(alpha);
         invalidateSelf();
+    }
+
+    public int getMaskAlpha() {
+        return maskAlpha;
     }
 
     @Override

@@ -225,10 +225,8 @@ public abstract class BaseWatchActivity extends AppCompatActivity {
         }
         // 只给最上面那个列表盖遮罩（一页通常只有一个主列表）
         ViewGroup list = lists.get(0);
-        if (Boolean.TRUE.equals(list.getTag(R.id.tag_list_fade))) {
-            return;
-        }
-        list.setTag(R.id.tag_list_fade, Boolean.TRUE);
+        // 去重交给 UiKit 自己（它内部会检查 tag）——
+        // 这里若先 setTag，UiKit 会以为"已挂过"直接 return，foreground 永远挂不上
         try {
             UiKit.attachListTopFade(this, list);
         } catch (Throwable ignored) {

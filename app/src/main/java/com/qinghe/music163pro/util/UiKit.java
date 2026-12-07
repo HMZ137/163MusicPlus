@@ -604,8 +604,21 @@ public final class UiKit {
             return;
         }
         group.setTag(com.qinghe.music163pro.R.id.tag_list_fade, Boolean.TRUE);
-        group.setForeground(new com.qinghe.music163pro.widget.TopFadeMaskDrawable(
-                dp(activity, 26)));
+        final com.qinghe.music163pro.widget.TopFadeMaskDrawable mask =
+                new com.qinghe.music163pro.widget.TopFadeMaskDrawable(dp(activity, 18));
+        group.setForeground(mask);
+
+        // 静止在第一屏时完全不擦（内容不该无故变淡），只有能向上滚时才淡入
+        final Runnable sync = () -> {
+            int target = group.canScrollVertically(-1) ? 255 : 0;
+            if (mask.getMaskAlpha() != target) {
+                mask.setAlpha(target);
+                group.invalidate();
+            }
+        };
+        group.post(sync);
+        group.setOnScrollChangeListener(
+                (v, sx, sy, osx, osy) -> sync.run());
     }
 
     /**
