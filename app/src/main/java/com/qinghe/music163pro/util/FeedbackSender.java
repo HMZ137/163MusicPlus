@@ -10,6 +10,7 @@ import android.os.Looper;
 import com.qinghe.music163pro.model.Song;
 import com.qinghe.music163pro.player.MusicPlayerManager;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
@@ -33,11 +34,10 @@ public final class FeedbackSender {
     private static final String TAG = "FeedbackSender";
 
     /**
-     * 反馈服务端点。到 Formspree 建一个表单，把形如
-     * {@code https://formspree.io/f/xxxxxxxx} 的地址填在这里。
-     * 留空则反馈页会提示「反馈服务未配置」，其它功能不受影响。
+     * 反馈服务端点。Forminit（原 Getform.io）表单，形如
+     * {@code https://forminit.com/f/<form_id>}。留空则反馈页提示「反馈服务未配置」。
      */
-    public static final String ENDPOINT = "";
+    public static final String ENDPOINT = "https://forminit.com/f/m1f3n9hzx01";
 
     /** 日志最多带多少字节（取文件末尾，够定位问题又不至于超出表单限制）。 */
     private static final int LOG_TAIL_BYTES = 8 * 1024;
@@ -78,17 +78,20 @@ public final class FeedbackSender {
         new Thread(() -> {
             HttpURLConnection conn = null;
             try {
-                JSONObject body = new JSONObject();
-                body.put("_subject", "[163MusicPlus] " + category);
-                body.put("category", category);
-                body.put("message", message == null ? "" : message.trim());
-                body.put("device", Build.BRAND + " " + Build.MODEL);
-                body.put("android", Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")");
-                body.put("appVersion", appVersion(appContext));
-                body.put("playback", playbackState());
+                // Forminit 要求 JSON 用 block 格式：{"blocks":[{type,name,value}]}，
+                // 直接用扁平字段会被拒（INVALID_JSON）。
+                JSONArray blocks = new JSONArray();
+                addTextBlock(blocks, "category", category);
+                addTextBlock(blocks, "message", message);
+                addTextBlock(blocks, "device", Build.BRAND + " " + Build.MODEL);
+                addTextBlock(blocks, "android", Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")");
+                addTextBlock(blocks, "appVersion", appVersion(appContext));
+                addTextBlock(blocks, "playback", playbackState());
                 if (attachLog) {
-                    body.put("log", readLogTail());
+                    addTextBlock(blocks, "log", readLogTail());
                 }
+                JSONObject body = new JSONObject();
+                body.put("blocks", blocks);
 
                 conn = (HttpURLConnection) new URL(ENDPOINT).openConnection();
                 conn.setRequestMethod("POST");
@@ -120,6 +123,18 @@ public final class FeedbackSender {
                 }
             }
         }).start();
+    }
+
+    /** 追加一个 text block；值为空则跳过（Forminit 空值字段无意义）。 */
+    private static void addTextBlock(JSONArray blocks, String name, String value) throws Exception {
+        if (value == null || value.trim().isEmpty()) {
+            return;
+        }
+        JSONObject block = new JSONObject();
+        block.put("type", "text");
+        block.put("name", name);
+        block.put("value", value);
+        blocks.put(block);
     }
 
     private static String appVersion(Context context) {
