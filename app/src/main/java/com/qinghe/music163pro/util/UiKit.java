@@ -609,14 +609,18 @@ public final class UiKit {
         }
         final int fadeHeight = dp(activity, 20);
         final int glow = com.qinghe.music163pro.widget.ThemeGlowDrawable.deriveGlowColor(COLOR_ACCENT);
+        // 遮罩要"看起来就是背景"，所以先按晕染在顶部的实际浓度(约 37%)把底色和光晕色混合，
+        // 再单独做 alpha 渐变 —— 这样顶部完全遮住时与背景同色，不会出现黑色横带。
+        final int topColor = androidx.core.graphics.ColorUtils.blendARGB(
+                COLOR_BG_SURFACE, glow, 0.37f);
         final View fade = new View(activity);
         fade.setBackground(new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{
-                        withAlpha(glow, 0x99),
-                        withAlpha(glow, 0x60),
-                        withAlpha(glow, 0x18),
-                        withAlpha(glow, 0x00)
+                        withAlpha(topColor, 0xFF),
+                        withAlpha(topColor, 0xC0),
+                        withAlpha(topColor, 0x60),
+                        withAlpha(topColor, 0x00)
                 }));
         fade.setClickable(false);
         fade.setFocusable(false);
@@ -632,13 +636,22 @@ public final class UiKit {
             int[] contentPos = new int[2];
             list.getLocationInWindow(listPos);
             content.getLocationInWindow(contentPos);
-            int top = listPos[1] - contentPos[1];
+            int listTop = listPos[1] - contentPos[1];
+            // 关键：左上角浮动返回按钮压在内容上，遮罩起点不能高于按钮底边，
+            // 否则紫色渐变会糊在按钮上（用户反馈「压在返回按钮上」）。
+            int reserved = 0;
+            try {
+                reserved = com.qinghe.music163pro.util.WatchBackButton
+                        .getReservedTopHeight(activity);
+            } catch (Throwable ignored) {
+            }
+            int top = Math.max(Math.max(0, listTop), reserved);
             android.view.ViewGroup.LayoutParams raw = fade.getLayoutParams();
             if (raw instanceof android.widget.FrameLayout.LayoutParams) {
                 android.widget.FrameLayout.LayoutParams lp =
                         (android.widget.FrameLayout.LayoutParams) raw;
-                if (lp.topMargin != Math.max(0, top)) {
-                    lp.topMargin = Math.max(0, top);
+                if (lp.topMargin != top) {
+                    lp.topMargin = top;
                     fade.setLayoutParams(lp);
                 }
             }
