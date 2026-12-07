@@ -243,10 +243,13 @@ public final class UiKit {
     public static com.google.android.material.card.MaterialCardView m3Card(Context c) {
         com.google.android.material.card.MaterialCardView card =
                 new com.google.android.material.card.MaterialCardView(c);
-        card.setCardBackgroundColor(COLOR_CARD);
+        // 2026-12-07 玻璃质感：卡片保持约 82% 不透明，让页面底层的主题色晕染透上来，
+        // 再叠一圈 10% 白描边模拟玻璃反光边。文字对比度仍由 onSurface 保证。
+        card.setCardBackgroundColor(withAlpha(COLOR_CARD, 0xD2));
+        card.setStrokeWidth(dp(c, 1));
+        card.setStrokeColor(withAlpha(0xFFFFFFFF, 0x1C));
         card.setRadius(dp(c, DP_CARD_RADIUS));
         card.setCardElevation(0f);
-        card.setStrokeWidth(0);
         card.setUseCompatPadding(false);
         card.setPreventCornerOverlap(false);
         return card;

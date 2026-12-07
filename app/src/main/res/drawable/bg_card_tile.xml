@@ -23,7 +23,7 @@
             android:insetRight="6dp"
             android:insetBottom="3dp">
             <shape android:shape="rectangle">
-                <solid android:color="#1E1F24" />
+                <solid android:color="#D91E1F24" />
                 <corners android:radius="@dimen/m3_corner_l" />
             </shape>
         </inset>
