@@ -555,6 +555,20 @@ public final class UiKit {
                 ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
     }
 
+    /** 设置项：页面主题色晕染开关（2026-12-07）。 */
+    public static final String PREF_THEME_GLOW = "ui_theme_glow";
+    /** 设置项：列表顶部渐隐开关（2026-12-07）。 */
+    public static final String PREF_LIST_FADE = "ui_list_fade";
+
+    /** 读取上述两个界面效果的开关（默认关闭，由用户在设置里主动开启）。 */
+    public static boolean isEffectEnabled(Context c, String key) {
+        if (c == null) {
+            return false;
+        }
+        return c.getSharedPreferences("music163_settings", Context.MODE_PRIVATE)
+                .getBoolean(key, false);
+    }
+
     /**
      * 给页面根布局叠一层「主题色晕染」（2026-12-07）。
      *

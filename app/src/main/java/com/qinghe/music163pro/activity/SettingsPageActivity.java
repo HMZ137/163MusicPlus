@@ -183,6 +183,23 @@ public class SettingsPageActivity extends BaseWatchActivity {
         //         com.qinghe.music163pro.util.CustomFont.has(this) ? "已启用" : "系统默认",
         //         () -> startActivity(new Intent(this, FontSettingsActivity.class)));
 
+        addSection("视觉效果");
+        // 2026-12-07：主题色晕染 / 列表顶部渐隐，两项都可独立关闭
+        addSwitchRow("主题色晕染", "页面顶部由主题色派生的渐变光晕，向下扩散",
+                prefs.getBoolean(com.qinghe.music163pro.util.UiKit.PREF_THEME_GLOW, false),
+                (btn, on) -> {
+                    prefs.edit().putBoolean(
+                            com.qinghe.music163pro.util.UiKit.PREF_THEME_GLOW, on).apply();
+                    toastEffectHint();
+                });
+        addSwitchRow("列表顶部渐隐", "列表滚动时顶部卡片逐渐融入背景，避免与标题栏硬切",
+                prefs.getBoolean(com.qinghe.music163pro.util.UiKit.PREF_LIST_FADE, false),
+                (btn, on) -> {
+                    prefs.edit().putBoolean(
+                            com.qinghe.music163pro.util.UiKit.PREF_LIST_FADE, on).apply();
+                    toastEffectHint();
+                });
+
         addSection("屏幕");
         addSwitchRow("屏幕常亮", "保持屏幕不熄灭",
                 prefs.getBoolean("keep_screen_on", false),
@@ -401,6 +418,12 @@ public class SettingsPageActivity extends BaseWatchActivity {
 
     // ==================== 交互与浮层 ====================
 
+    /** 这两个开关只影响页面背景/列表装饰，切换后重新进入页面才看得到变化。 */
+    private void toastEffectHint() {
+        android.widget.Toast.makeText(this, "重新进入页面后生效",
+                android.widget.Toast.LENGTH_SHORT).show();
+    }
+
     private void buildInteraction() {
         addSection("手势与返回");
         addSwitchRow("应用内左滑返回", "任意子页面从左往右滑返回上一页",
@@ -425,6 +448,7 @@ public class SettingsPageActivity extends BaseWatchActivity {
                 (btn, on) -> prefs.edit().putBoolean(
                         com.qinghe.music163pro.util.MultiSelectController.PREF_SCROLL_COLLAPSE, on)
                         .apply());
+
 
         addSection("听歌识曲");
         // 2026-11-28：补上两种模式的差别说明

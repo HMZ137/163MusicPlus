@@ -209,6 +209,9 @@ public abstract class BaseWatchActivity extends AppCompatActivity {
         if (!shouldApplyListFade()) {
             return;
         }
+        if (!UiKit.isEffectEnabled(this, UiKit.PREF_LIST_FADE)) {
+            return;
+        }
         final View content = findViewById(android.R.id.content);
         if (!(content instanceof ViewGroup)) {
             return;
@@ -284,6 +287,9 @@ public abstract class BaseWatchActivity extends AppCompatActivity {
      */
     private void applyThemeGlow() {
         if (!shouldApplyThemeGlow()) {
+            return;
+        }
+        if (!UiKit.isEffectEnabled(this, UiKit.PREF_THEME_GLOW)) {
             return;
         }
         View content = findViewById(android.R.id.content);
