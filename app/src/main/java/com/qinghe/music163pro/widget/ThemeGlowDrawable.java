@@ -42,13 +42,18 @@ public final class ThemeGlowDrawable extends Drawable {
         this.glowColor = derive(accentColor);
     }
 
-    /** 由强调色派生光晕色：降饱和、提亮，弱化"色块感"。 */
-    private static int derive(int accent) {
+    /** 由强调色派生光晕色：降饱和、提亮，弱化"色块感"。供遮罩等复用。 */
+    public static int deriveGlowColor(int accent) {
         float[] hsv = new float[3];
         Color.colorToHSV(accent, hsv);
         hsv[1] = Math.min(1f, hsv[1] * 0.72f);
         hsv[2] = Math.min(1f, Math.max(hsv[2], 0.55f) * 1.12f);
         return Color.HSVToColor(hsv);
+    }
+
+    /** 由强调色派生光晕色：降饱和、提亮，弱化"色块感"。 */
+    private static int derive(int accent) {
+        return deriveGlowColor(accent);
     }
 
     @Override

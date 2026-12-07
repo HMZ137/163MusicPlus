@@ -586,16 +586,20 @@ public final class UiKit {
     }
 
     /**
-     * 在列表顶部盖一条「渐隐遮罩」，让滚到标题栏下的卡片逐渐融入背景（2026-12-07）。
+     * 列表顶部「融入晕染」的渐隐遮罩（2026-12-07 定稿）。
      *
-     * <p>关键点是**遮罩颜色要和它所在位置的背景接近**，否则会看出明显的一条暗带。
-     * 这里用「页面底色 + 少量主题色」混出顶部色（模拟底层晕染在该处的观感），
-     * 再渐变为全透明；高度只有 18dp，配合半透明玻璃卡片过渡非常轻微。</p>
+     * <p><b>为什么用晕染色而不是黑色</b>：遮罩盖在卡片上，颜色必须和底下的主题光晕同源，
+     * 否则一眼就是一条灰黑横带。这里直接用 {@link ThemeGlowDrawable#deriveGlowColor} 的
+     * 派生色（降饱和提亮后的主题色），看起来是"卡片融进紫色光晕"。</p>
      *
-     * <p>遮罩加在 content(FrameLayout) 最上层，位置用列表的实际屏幕坐标算，
-     * 因此不会盖住标题栏，也不依赖具体页面布局。</p>
+     * <p><b>位置必须跟随</b>：标题栏可上滑收起（{@code TitleBarCollapse} 改的是
+     * LayoutParams.height），收起后列表整体上移，遮罩若固定在创建时的位置就会停在页面中间。
+     * 所以每次列表重新布局都重算 topMargin。</p>
+     *
+     * <p><b>什么时候显示</b>：只有「列表能向上滚」且「列表顶部没顶到屏幕最上面」时才需要 ——
+     * 静止在第一屏时完全不显示，避免无谓地压暗第一张卡片。</p>
      */
-    public static void attachListTopFade(android.app.Activity activity, View list) {
+    public static void attachListTopFade(final android.app.Activity activity, final View list) {
         if (activity == null || list == null) {
             return;
         }
@@ -603,85 +607,78 @@ public final class UiKit {
         if (content == null) {
             return;
         }
-        content.post(() -> {
+        final int fadeHeight = dp(activity, 20);
+        final int glow = com.qinghe.music163pro.widget.ThemeGlowDrawable.deriveGlowColor(COLOR_ACCENT);
+        final View fade = new View(activity);
+        fade.setBackground(new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{
+                        withAlpha(glow, 0x99),
+                        withAlpha(glow, 0x60),
+                        withAlpha(glow, 0x18),
+                        withAlpha(glow, 0x00)
+                }));
+        fade.setClickable(false);
+        fade.setFocusable(false);
+        fade.setAlpha(0f);
+        content.addView(fade, new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT, fadeHeight));
+
+        final Runnable sync = () -> {
+            if (list.getHeight() <= 0) {
+                return;
+            }
             int[] listPos = new int[2];
             int[] contentPos = new int[2];
-            try {
-                list.getLocationInWindow(listPos);
-                content.getLocationInWindow(contentPos);
-            } catch (Throwable t) {
-                return;
-            }
+            list.getLocationInWindow(listPos);
+            content.getLocationInWindow(contentPos);
             int top = listPos[1] - contentPos[1];
-            if (top < 0 || list.getHeight() <= 0) {
-                return;
+            android.view.ViewGroup.LayoutParams raw = fade.getLayoutParams();
+            if (raw instanceof android.widget.FrameLayout.LayoutParams) {
+                android.widget.FrameLayout.LayoutParams lp =
+                        (android.widget.FrameLayout.LayoutParams) raw;
+                if (lp.topMargin != Math.max(0, top)) {
+                    lp.topMargin = Math.max(0, top);
+                    fade.setLayoutParams(lp);
+                }
             }
-            int h = Math.min(dp(activity, 20), list.getHeight() / 3);
-            if (h <= 0) {
-                return;
+            // 只要列表能向上滚，就说明顶部有内容会被遮住 —— 遮罩始终贴在列表顶部，
+            // 标题栏收起后列表上移到屏幕顶端，遮罩也跟着到顶（不固定在旧位置）
+            boolean need = list.canScrollVertically(-1);
+            float target = need ? 1f : 0f;
+            if (Math.abs(fade.getAlpha() - target) > 0.01f) {
+                fade.animate().alpha(target).setDuration(120).start();
             }
-            // 顶部色 = 页面底色混一点主题色，尽量贴合底下的晕染，避免出现灰色横带
-            int base = COLOR_BG_SURFACE;
-            int topColor = androidx.core.graphics.ColorUtils.blendARGB(base, COLOR_ACCENT, 0.10f);
-            GradientDrawable g = new GradientDrawable(
-                    GradientDrawable.Orientation.TOP_BOTTOM,
-                    new int[]{
-                            withAlpha(topColor, 0xE8),
-                            withAlpha(topColor, 0xA8),
-                            withAlpha(topColor, 0x38),
-                            withAlpha(topColor, 0x00)
-                    });
-            View fade = new View(activity);
-            fade.setBackground(g);
-            fade.setClickable(false);
-            fade.setFocusable(false);
-            android.widget.FrameLayout.LayoutParams lp =
-                    new android.widget.FrameLayout.LayoutParams(
-                            android.widget.FrameLayout.LayoutParams.MATCH_PARENT, h);
-            lp.topMargin = top;
-            fade.setLayoutParams(lp);
-            content.addView(fade);
+        };
 
-            // 列表停在顶部时不需要过渡（内容本来就从顶上开始），隐藏遮罩；
-            // 一旦能向上滚，说明有卡片将被标题栏遮住，再淡入。
-            fade.setAlpha(list.canScrollVertically(-1) ? 1f : 0f);
-            bindFadeVisibility(list, fade);
-        });
+        content.post(sync);
+        // 标题栏收起/展开会让列表重新布局，必须跟着重算位置
+        list.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> sync.run());
+        bindFadeSync(list, sync);
     }
 
-    /** 列表滚动时同步遮罩的显隐（带 120ms 过渡，避免开关生硬）。 */
-    private static void bindFadeVisibility(View list, final View fade) {
+    /**
+     * 列表滚动时同步遮罩。
+     *
+     * <p>对 AbsListView **不能**用 {@code setOnScrollListener} —— 那是覆盖式的，会把页面
+     * 自己的滚动逻辑（加载更多、标题栏收起联动）顶掉。改用 View 级
+     * {@code setOnScrollChangeListener}（API 23+），监听列表自身滚动位置变化，
+     * 不占用列表的滚动回调，互不干扰。</p>
+     */
+    private static void bindFadeSync(View list, final Runnable sync) {
         if (list instanceof androidx.recyclerview.widget.RecyclerView) {
             ((androidx.recyclerview.widget.RecyclerView) list)
                     .addOnScrollListener(new androidx.recyclerview.widget.RecyclerView.OnScrollListener() {
                         @Override
                         public void onScrolled(androidx.recyclerview.widget.RecyclerView v,
                                                int dx, int dy) {
-                            updateFade(v, fade);
-                        }
-                    });
-        } else if (list instanceof android.widget.AbsListView) {
-            ((android.widget.AbsListView) list)
-                    .setOnScrollListener(new android.widget.AbsListView.OnScrollListener() {
-                        @Override
-                        public void onScrollStateChanged(android.widget.AbsListView v, int s) {
-                            updateFade(v, fade);
-                        }
-
-                        @Override
-                        public void onScroll(android.widget.AbsListView v, int f, int vis, int t) {
-                            updateFade(v, fade);
+                            sync.run();
                         }
                     });
         }
-    }
-
-    private static void updateFade(View list, View fade) {
-        float target = list.canScrollVertically(-1) ? 1f : 0f;
-        if (Math.abs(fade.getAlpha() - target) < 0.01f) {
-            return;
-        }
-        fade.animate().alpha(target).setDuration(120).start();
+        // 统一再挂一个 View 级监听，覆盖所有列表类型
+        list.setOnScrollChangeListener(
+                (v, scrollX, scrollY, oldScrollX, oldScrollY) -> sync.run());
     }
 
     /**
