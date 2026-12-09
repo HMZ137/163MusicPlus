@@ -1,8 +1,9 @@
 {
   "versionCode": 49,
   "versionName": "20261209",
-  "apkUrl": "https://cdn.jsdelivr.net/gh/HMZ137/163MusicPlus@main/dist/163MusicPlus-20261209-v49.apk",
+  "apkUrl": "https://gcore.jsdelivr.net/gh/HMZ137/163MusicPlus@main/dist/163MusicPlus-20261209-v49.apk",
   "mirrors": [
+    "https://testingcf.jsdelivr.net/gh/HMZ137/163MusicPlus@main/dist/163MusicPlus-20261209-v49.apk",
     "https://github.com/HMZ137/163MusicPlus/releases/download/20261209/163MusicPlus-20261209-v49.apk",
     "https://gh-proxy.com/https://github.com/HMZ137/163MusicPlus/releases/download/20261209/163MusicPlus-20261209-v49.apk",
     "https://raw.githubusercontent.com/HMZ137/163MusicPlus/main/dist/163MusicPlus-20261209-v49.apk"
