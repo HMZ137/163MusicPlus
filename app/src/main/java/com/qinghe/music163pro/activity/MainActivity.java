@@ -618,6 +618,10 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
 
         playerManager.setCallback(this);
 
+        // 2026-12-10（需求方）：开了「自动保存日推」的话，启动时后台补一份今天的快照。
+        // 方法本身立即返回（网络/写盘都在后台线程），开关默认关，不影响启动耗时。
+        com.qinghe.music163pro.util.DailyRecommendHistory.autoSaveOnLaunchIfEnabled(this);
+
         // Restore last played song (display only, no auto-play)
         if (playerManager.getCurrentSong() == null) {
             playerManager.restorePlaybackState();

@@ -31,10 +31,17 @@ public final class DailyRecommendHistory {
 
     private static final String DIR_NAME = "163Music";
     private static final String SUB_DIR = "daily_history";
-    /** 最多保留天数（2026-12-07 需求方：只留近 10 条）。 */
-    private static final int MAX_DAYS = 10;
+    /** 最多保留天数（2026-12-10 需求方：从 10 天提到 20 天）。 */
+    private static final int MAX_DAYS = 20;
     private static final SimpleDateFormat DATE_FMT =
             new SimpleDateFormat("yyyy-MM-dd", Locale.CHINA);
+
+    /** 「自动保存日推」开关所在的 SharedPreferences 与键名。 */
+    public static final String PREF_NAME = "music163_settings";
+    public static final String KEY_AUTO_SAVE = "auto_save_daily";
+
+    /** 本次启动是否已经跑过自动保存（避免 onResume 反复触发）。 */
+    private static volatile boolean autoSaveDoneThisLaunch = false;
 
     private DailyRecommendHistory() {
     }
@@ -166,6 +173,80 @@ public final class DailyRecommendHistory {
     /** 今天的日期串（yyyy-MM-dd）。 */
     public static String today() {
         return DATE_FMT.format(new Date());
+    }
+
+    /** 某天是否已经有快照。 */
+    public static boolean has(String date) {
+        return date != null && fileFor(date).exists();
+    }
+
+    // ==================== 自动保存日推（2026-12-10） ====================
+
+    /** 「自动保存日推」是否开启（默认关，不打扰也不偷跑流量）。 */
+    public static boolean isAutoSaveEnabled(Context context) {
+        if (context == null) {
+            return false;
+        }
+        return context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                .getBoolean(KEY_AUTO_SAVE, false);
+    }
+
+    public static void setAutoSaveEnabled(Context context, boolean enabled) {
+        if (context == null) {
+            return;
+        }
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                .edit().putBoolean(KEY_AUTO_SAVE, enabled).apply();
+    }
+
+    /**
+     * 每次启动时在后台拉一次今日推荐并落快照（开关打开时才做）。
+     *
+     * <p>几个刻意的取舍：</p>
+     * <ul>
+     *   <li>今天已经有快照就直接跳过 —— 省一次网络（也避免同一天重复写盘）；</li>
+     *   <li>没登录（Cookie 里没有 MUSIC_U）就跳过，日推接口本来也需要登录态；</li>
+     *   <li>整个方法立即返回，网络与解析都在后台线程里做，不影响启动速度；</li>
+     *   <li>每次进程启动只跑一次（{@code autoSaveDoneThisLaunch}），旋转屏/回前台不重复发。</li>
+     * </ul>
+     */
+    public static void autoSaveOnLaunchIfEnabled(final Context context) {
+        if (context == null || autoSaveDoneThisLaunch || !isAutoSaveEnabled(context)) {
+            return;
+        }
+        final String date = today();
+        if (has(date)) {
+            autoSaveDoneThisLaunch = true;
+            return;     // 今天已经存过（可能是用户自己打开日推页时存的）
+        }
+        final Context app = context.getApplicationContext() != null
+                ? context.getApplicationContext() : context;
+        final String cookie = com.qinghe.music163pro.player.MusicPlayerManager
+                .getInstance().getCookie();
+        if (cookie == null || !cookie.contains("MUSIC_U")) {
+            // 这时可能只是 Cookie 还没加载完 —— 不置"本次已做"标记，下次调用再试
+            return;
+        }
+        autoSaveDoneThisLaunch = true;
+        MusicLog.i("DailyRecommendHistory", "自动保存日推：开始拉取 " + date);
+        com.qinghe.music163pro.api.MusicApiHelper.getDailyRecommendSongs(cookie,
+                new com.qinghe.music163pro.api.MusicApiHelper.SearchCallback() {
+                    @Override
+                    public void onResult(List<Song> result) {
+                        if (result == null || result.isEmpty()) {
+                            MusicLog.w("DailyRecommendHistory", "自动保存日推：接口返回空");
+                            return;
+                        }
+                        boolean ok = save(date, result);
+                        MusicLog.i("DailyRecommendHistory", "自动保存日推 "
+                                + (ok ? "成功 " : "失败 ") + date + " 共 " + result.size() + " 首");
+                    }
+
+                    @Override
+                    public void onError(String message) {
+                        MusicLog.w("DailyRecommendHistory", "自动保存日推失败: " + message);
+                    }
+                });
     }
 
     /** 清理超过 MAX_DAYS 的旧文件。 */

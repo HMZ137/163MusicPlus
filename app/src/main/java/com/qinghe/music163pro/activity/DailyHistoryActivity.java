@@ -19,7 +19,7 @@ import java.util.List;
 /**
  * 历史日推的日期选择页（2026-12-07）。
  *
- * <p>每日推荐页的 ☰ 菜单只留「浏览历史日推」一项，点进来本页用大格子列最近 10 天，
+ * <p>每日推荐页的 ☰ 菜单只留「浏览历史日推」一项，点进来本页用大格子列最近 20 天，
  * 点某天回传日期给调用方切换。拆成独立页是为了不让日期把 ☰ 菜单拉得过长。</p>
  */
 public class DailyHistoryActivity extends BaseWatchActivity {

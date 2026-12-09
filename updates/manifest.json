@@ -1,12 +1,12 @@
 {
-  "versionCode": 48,
+  "versionCode": 49,
   "versionName": "20261209",
-  "apkUrl": "https://cdn.jsdelivr.net/gh/HMZ137/163MusicPlus@main/dist/163MusicPlus-20261209-v48.apk",
+  "apkUrl": "https://cdn.jsdelivr.net/gh/HMZ137/163MusicPlus@main/dist/163MusicPlus-20261209-v49.apk",
   "mirrors": [
-    "https://github.com/HMZ137/163MusicPlus/releases/download/20261209/163MusicPlus-20261209-v48.apk",
-    "https://gh-proxy.com/https://github.com/HMZ137/163MusicPlus/releases/download/20261209/163MusicPlus-20261209-v48.apk",
-    "https://raw.githubusercontent.com/HMZ137/163MusicPlus/main/dist/163MusicPlus-20261209-v48.apk"
+    "https://github.com/HMZ137/163MusicPlus/releases/download/20261209/163MusicPlus-20261209-v49.apk",
+    "https://gh-proxy.com/https://github.com/HMZ137/163MusicPlus/releases/download/20261209/163MusicPlus-20261209-v49.apk",
+    "https://raw.githubusercontent.com/HMZ137/163MusicPlus/main/dist/163MusicPlus-20261209-v49.apk"
   ],
-  "notes": "1. 大歌单加载加速（>500 首）：曲目详情改为分批并发拉取（3 路），首批 200 首一到就上屏，其余批次后台继续；按「新歌通常在最上面」的口径，首批直接做顶部 diff\n2. 新增歌单曲目本地缓存：再次进入同一个大歌单先用缓存秒开（6 小时新鲜期），网络回来再静默刷新；中途退出也会保留已加载的进度\n3. 列表封面改用服务端缩略图（?param=120y120），大歌单滚动更省流量、解码与内存压力更小\n4. 更多页列表行补上圆角涟漪（此前只有按下变色，没有水波）\n5. 背景设置恢复「页面背景」开关：可让设置页/歌单页等二级页面也铺同一张背景（默认仍是关，不改变现有观感）\n6. 维护性更新：清理历史调试残留文件，列表与弹窗细节校正",
+  "notes": "1. 大歌单加载加速（>500 首）：曲目详情改为分批并发拉取（3 路），首批 200 首一到就上屏，其余批次后台继续；按「新歌通常在最上面」的口径，首批直接做顶部 diff\n2. 新增歌单曲目本地缓存：再次进入同一个大歌单先用缓存秒开（6 小时新鲜期），网络回来再静默刷新；中途退出也会保留已加载的进度\n3. 列表封面改用服务端缩略图（?param=120y120），大歌单滚动更省流量、解码与内存压力更小\n4. 更多页列表行补上圆角涟漪（此前只有按下变色，没有水波）\n5. 背景设置恢复「页面背景」开关：可让设置页/歌单页等二级页面也铺同一张背景（默认仍是关，不改变现有观感）\n6. 维护性更新：清理历史调试残留文件，列表与弹窗细节校正\n7. 新增「自动保存日推」开关（设置 → 播放与音质 → 播放行为）：开启后每次启动在后台拉一次今日推荐并落快照，历史日推不再因为没打开日推页而断档；历史日推上限由 10 天提到 20 天",
   "force": false
 }

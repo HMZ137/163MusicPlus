@@ -343,6 +343,12 @@ public class SettingsPageActivity extends BaseWatchActivity {
         addSwitchRow("定时结束后退出 App", "倒计时结束时关闭应用",
                 prefs.getBoolean(PREF_SLEEP_TIMER_EXIT_APP, false),
                 (btn, on) -> prefs.edit().putBoolean(PREF_SLEEP_TIMER_EXIT_APP, on).apply());
+        // 2026-12-10（需求方）：自动保存日推 —— 开启后每次启动后台拉一次今日推荐并落快照，
+        // 保证「每日推荐 · ☰ → 浏览历史日推」每一天都不缺（历史上限同时提到 20 天）。
+        addSwitchRow("自动保存日推", "每次启动后台拉一次今日推荐并存进历史日推（最多 20 天）",
+                com.qinghe.music163pro.util.DailyRecommendHistory.isAutoSaveEnabled(this),
+                (btn, on) -> com.qinghe.music163pro.util.DailyRecommendHistory
+                        .setAutoSaveEnabled(this, on));
 
         addSection("模式选择");
         final TextView modeRow = addValueRow("播放模式", playbackModeLabel());
