@@ -575,12 +575,16 @@ public final class BackgroundUtil {
     /**
      * 是否给设置页 / 歌单页等二级页面也铺背景。
      *
-     * <p><b>2026-11-21 暂时停用</b>：需求方反馈「改设置页背景要动大手术」（页面根布局/滚动容器
-     * 各有背景，清掉它们影响面大），已把设置页的入口按钮隐藏，这里强制返回 false，
-     * 铺背景逻辑保留但不再触发。恢复时把下面的 return 改回 SharedPreferences 读取即可。</p>
+     * <p><b>2026-12-10 恢复</b>：11-21 曾临时停用（当时担心清根布局背景影响面大），
+     * 现在 {@code BaseWatchActivity} 已统一处理根布局清背景，改回读 SharedPreferences。
+     * 默认仍是 false —— 不主动打开就不改变现有观感。</p>
      */
     public static boolean isPageBackgroundEnabled(Context context) {
-        return false;   // 暂时停用（需求方 2026-11-21），入口按钮已隐藏
+        if (context == null) {
+            return false;
+        }
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(KEY_PAGE_BG, false);
     }
 
     public static void setPageBackgroundEnabled(Context context, boolean enabled) {

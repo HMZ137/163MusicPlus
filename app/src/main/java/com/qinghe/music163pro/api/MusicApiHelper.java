@@ -353,6 +353,36 @@ public class MusicApiHelper {
         void onError(String message);
     }
 
+    /**
+     * 大歌单流式加载回调（方案 A/B/D，2026-12-10）。
+     *
+     * <p>旧实现是「串行取完所有批次才一次性上屏」，500 首要等 3 个来回加解析，白屏 3~6 秒。
+     * 新口径是：元信息先到 → 每批 200 首到一批就回调一批（按 trackIds 原序投递，顺序不乱）
+     * → 最后给全量。上层因此可以在第一批到达时就把顶部刷出来。</p>
+     */
+    public interface PlaylistStreamCallback {
+        /**
+         * 元信息到达（不等歌曲）。
+         *
+         * @param trackCount     服务端 trackCount（可能大于实际可取到的曲目数）
+         * @param creator        创建者昵称
+         * @param creatorUserId  创建者 userId
+         * @param specialType    5 = 我喜欢的音乐
+         * @param subscribed     是否已收藏
+         * @param totalTracks    trackIds 里的实际曲目数（= 本次最多能取到多少首）
+         */
+        void onMeta(int trackCount, String creator, long creatorUserId, int specialType,
+                    boolean subscribed, int totalTracks);
+
+        /** 一批歌曲到达；startIndex 是本批在全量列表中的起始下标（0 = 首批）。 */
+        void onBatch(List<Song> songs, int startIndex, boolean lastBatch);
+
+        /** 全部批次到齐后的完整列表（已按 trackIds 原序，失败的批次会缺失）。 */
+        void onDone(List<Song> allSongs);
+
+        void onError(String message);
+    }
+
     public interface DailyRecommendPlaylistCallback {
         void onResult(PlaylistInfo playlist);
         void onError(String message);
@@ -2576,6 +2606,196 @@ public class MusicApiHelper {
                 mainHandler.post(() -> callback.onError(e.getMessage() != null ? e.getMessage() : "未知错误"));
             }
         });
+    }
+
+    // ==================== 大歌单流式加载（A/B/D，2026-12-10） ====================
+
+    /** 每批曲目数：沿用旧实现的 200，服务端 v3/song/detail 单次取这么多最稳。 */
+    private static final int TRACK_BATCH_SIZE = 200;
+
+    /** 并发批次数：3 路。再多在弱网/风控下会互相拖慢，实测收益反而下降。 */
+    private static final int TRACK_BATCH_CONCURRENCY = 3;
+
+    /**
+     * 大歌单流式加载：先拿 trackIds（一次请求），再按 200 首分批**并发**取详情，
+     * 每批到一批就往主线程回调一批（严格按原序），最后给全量。
+     *
+     * <p>相比旧的 {@code getPlaylistDetailWithMeta}（串行取完才回调）：
+     * 500 首从 3 个串行来回变成 3 路并发，网络耗时约降到 1/3；
+     * 且首批一回来上层就能上屏，用户不用盯着白屏。</p>
+     */
+    public static void streamPlaylistTracks(final long playlistId, final String cookie,
+                                            final PlaylistStreamCallback callback) {
+        executor.execute(() -> {
+            final long[] ids;
+            final int total;
+            final int apiTrackCount;
+            final String creatorName;
+            final long creatorUserId;
+            final int specialType;
+            final boolean subscribed;
+            final String csrfToken;
+            try {
+                JSONObject data = new JSONObject();
+                data.put("id", playlistId);
+                data.put("n", 0);
+                csrfToken = extractCsrfToken(cookie);
+                data.put("csrf_token", csrfToken);
+
+                String response = weapiPost("/api/v6/playlist/detail", data.toString(), cookie);
+                JSONObject json = new JSONObject(response);
+                JSONObject playlist = json.optJSONObject("playlist");
+                if (playlist == null) {
+                    mainHandler.post(() -> callback.onError("获取歌单详情失败"));
+                    return;
+                }
+                apiTrackCount = playlist.optInt("trackCount", 0);
+                String cn = "";
+                long cuid = 0;
+                JSONObject creatorObj = playlist.optJSONObject("creator");
+                if (creatorObj != null) {
+                    cn = creatorObj.optString("nickname", "");
+                    cuid = creatorObj.optLong("userId", 0);
+                }
+                creatorName = cn;
+                creatorUserId = cuid;
+                specialType = playlist.optInt("specialType", 0);
+                subscribed = playlist.optBoolean("subscribed", false);
+
+                JSONArray trackIds = playlist.optJSONArray("trackIds");
+                total = trackIds == null ? 0 : trackIds.length();
+                ids = new long[total];
+                for (int i = 0; i < total; i++) {
+                    ids[i] = trackIds.getJSONObject(i).getLong("id");
+                }
+            } catch (Exception e) {
+                MusicLog.w(TAG, "歌单详情(trackIds)获取失败: " + playlistId, e);
+                mainHandler.post(() -> callback.onError(e.getMessage() != null ? e.getMessage() : "未知错误"));
+                return;
+            }
+
+            final int fTotal = total;
+            final int fApiTrackCount = apiTrackCount;
+            final String fCreator = creatorName;
+            final long fCreatorUserId = creatorUserId;
+            final int fSpecialType = specialType;
+            final boolean fSubscribed = subscribed;
+            mainHandler.post(() -> callback.onMeta(fApiTrackCount, fCreator, fCreatorUserId,
+                    fSpecialType, fSubscribed, fTotal));
+
+            if (fTotal == 0) {
+                mainHandler.post(() -> callback.onDone(new ArrayList<>()));
+                return;
+            }
+
+            final int batchCount = (fTotal + TRACK_BATCH_SIZE - 1) / TRACK_BATCH_SIZE;
+            final String fCsrf = csrfToken;
+            final long[] fIds = ids;
+            /** 预分配结果位：每批填自己的区间，最后按序输出，天然保持 trackIds 顺序。 */
+            final Song[] ordered = new Song[fTotal];
+            final Object lock = new Object();
+            /** 已到但还不能投递的批（前面还有批没到）。 */
+            final java.util.Map<Integer, List<Song>> waiting = new java.util.HashMap<>();
+            final int[] nextDeliver = {0};
+            final java.util.concurrent.Semaphore gate =
+                    new java.util.concurrent.Semaphore(TRACK_BATCH_CONCURRENCY);
+            final java.util.concurrent.atomic.AtomicInteger pending =
+                    new java.util.concurrent.atomic.AtomicInteger(batchCount);
+            final java.util.concurrent.atomic.AtomicInteger failedBatches =
+                    new java.util.concurrent.atomic.AtomicInteger(0);
+
+            for (int b = 0; b < batchCount; b++) {
+                final int batchIndex = b;
+                executor.execute(() -> {
+                    List<Song> slice = null;
+                    try {
+                        gate.acquire();
+                        try {
+                            int start = batchIndex * TRACK_BATCH_SIZE;
+                            int end = Math.min(start + TRACK_BATCH_SIZE, fTotal);
+                            slice = fetchSongSlice(fIds, start, end, fCsrf, cookie);
+                        } finally {
+                            gate.release();
+                        }
+                    } catch (Exception e) {
+                        failedBatches.incrementAndGet();
+                        MusicLog.w(TAG, "歌单分批加载失败 batch=" + batchIndex, e);
+                    }
+
+                    boolean allDone;
+                    synchronized (lock) {
+                        if (slice != null) {
+                            int start = batchIndex * TRACK_BATCH_SIZE;
+                            for (int i = 0; i < slice.size() && start + i < fTotal; i++) {
+                                ordered[start + i] = slice.get(i);
+                            }
+                            waiting.put(batchIndex, slice);
+                        }
+                        // 严格按序投递：只有前一批投递过，后一批才能给，UI 顺序才不会乱
+                        while (waiting.containsKey(nextDeliver[0])) {
+                            int idx = nextDeliver[0];
+                            List<Song> songs = waiting.remove(idx);
+                            final List<Song> fSongs = songs;
+                            final int fStart = idx * TRACK_BATCH_SIZE;
+                            final boolean fLast = idx == batchCount - 1;
+                            mainHandler.post(() -> callback.onBatch(fSongs, fStart, fLast));
+                            nextDeliver[0] = idx + 1;
+                        }
+                        allDone = pending.decrementAndGet() == 0;
+                    }
+
+                    if (allDone) {
+                        List<Song> all = new ArrayList<>(fTotal);
+                        for (int i = 0; i < fTotal; i++) {
+                            if (ordered[i] != null) all.add(ordered[i]);
+                        }
+                        final List<Song> fAll = all;
+                        final int failCount = failedBatches.get();
+                        MusicLog.d(TAG, "歌单流式加载完成: " + playlistId + " 取到 " + fAll.size()
+                                + "/" + fTotal + " 首，失败批次 " + failCount);
+                        mainHandler.post(() -> callback.onDone(fAll));
+                    }
+                });
+            }
+        });
+    }
+
+    /** 取一段（start<=i<end）曲目详情，并按 fIds 原序返回。 */
+    private static List<Song> fetchSongSlice(long[] ids, int start, int end,
+                                             String csrfToken, String cookie) throws Exception {
+        JSONArray batchIds = new JSONArray();
+        for (int i = start; i < end; i++) {
+            JSONObject idObj = new JSONObject();
+            idObj.put("id", ids[i]);
+            batchIds.put(idObj);
+        }
+        JSONObject detailData = new JSONObject();
+        detailData.put("c", batchIds.toString());
+        detailData.put("csrf_token", csrfToken);
+
+        String detailResponse = weapiPost("/api/v3/song/detail", detailData.toString(), cookie);
+        JSONObject detailJson = new JSONObject(detailResponse);
+        JSONArray songsArray = detailJson.optJSONArray("songs");
+
+        java.util.Map<Long, Song> songMap = new java.util.HashMap<>();
+        if (songsArray != null) {
+            for (int i = 0; i < songsArray.length(); i++) {
+                JSONObject s = songsArray.getJSONObject(i);
+                Song song = parseSongFromJson(s);
+                if (song != null && song.getId() > 0) {
+                    songMap.put(song.getId(), song);
+                }
+            }
+        }
+
+        List<Song> result = new ArrayList<>(Math.max(0, end - start));
+        for (int i = start; i < end; i++) {
+            Song song = songMap.get(ids[i]);
+            if (song != null) {
+                result.add(song);
+            }
+        }
+        return result;
     }
 
     /**

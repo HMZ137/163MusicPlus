@@ -195,7 +195,8 @@ public class PlaylistDetailActivity extends BaseWatchActivity {
                     tvName.setText((position + 1) + ". " + song.getDisplayName());
                     tvArtist.setText(song.getArtist());
                     if (ivCover != null) {
-                        NetworkImageLoader.load(ivCover, song.getCoverUrl());
+                        // 方案 D：列表封面走缩略图（?param=120y120），省流量也省解码内存
+                        NetworkImageLoader.loadThumb(ivCover, song.getCoverUrl());
                     }
                 }
                 return view;
@@ -318,7 +319,123 @@ public class PlaylistDetailActivity extends BaseWatchActivity {
         updateActionButtons();
 
         if (playlistId > 0) {
-            loadPlaylistDetail(playlistId);
+            // 2026-12-10（方案 C）：先用本地缓存瞬间铺满列表，再去网络刷新 —— 第二次进大歌单基本零等待
+            renderFromCacheThenRefresh(playlistId);
+        }
+    }
+
+    // ==================== 大歌单加载（A/B/C/D，2026-12-10） ====================
+
+    /** 已按序收到的曲目（逐批累积，用于首批到达就上屏 + 中途落缓存）。 */
+    private final List<Song> receivedTracks = new ArrayList<>();
+    /** 旧缓存里的曲目（做尾部补齐用：新歌在顶部，尾部一般没变）。 */
+    private final List<Song> cacheTail = new ArrayList<>();
+    /** 进度行是否正在被加载逻辑占用（避免覆盖「暂无歌曲 / 加载失败」这类终态文案）。 */
+    private boolean loadingProgress = false;
+
+    /**
+     * 先渲染缓存，再启动网络流式刷新。
+     *
+     * <p>缓存命中时用户立刻能滚动、能点播；网络回来后再按批 diff 覆盖。
+     * 缓存过期（&gt;6h）也照常先显示，只是文案带一句「缓存 · 正在刷新」。</p>
+     */
+    private void renderFromCacheThenRefresh(final long pid) {
+        final com.qinghe.music163pro.util.PlaylistSongCache.Entry[] holder = new com.qinghe.music163pro.util.PlaylistSongCache.Entry[1];
+        // 读盘 + 解析放在背景线程，避免进页面时主线程卡一下
+        new Thread(() -> {
+            holder[0] = com.qinghe.music163pro.util.PlaylistSongCache.load(this, pid);
+            runOnUiThread(() -> {
+                applyCacheEntry(holder[0]);
+                loadPlaylistDetail(pid);
+            });
+        }, "playlist-cache-read").start();
+    }
+
+    private void applyCacheEntry(com.qinghe.music163pro.util.PlaylistSongCache.Entry entry) {
+        if (entry == null || entry.songs.isEmpty() || !displayList.isEmpty()) {
+            return;
+        }
+        cacheTail.clear();
+        cacheTail.addAll(entry.songs);
+        allTracks.clear();
+        allTracks.addAll(entry.songs);
+        displayList.clear();
+        displayList.addAll(entry.songs);
+        if (adapter != null) {
+            adapter.notifyDataSetChanged();
+        }
+        buildLetterGroups();
+        if (trackCount <= 0 || trackCount != entry.songs.size()) {
+            trackCount = entry.trackCount > 0 ? entry.trackCount : entry.songs.size();
+        }
+        updateInfoRow();
+        lvSongs.setVisibility(View.VISIBLE);
+        tvStatus.setVisibility(View.VISIBLE);
+        loadingProgress = true;
+        tvStatus.setText(entry.isFresh()
+                ? "本地缓存 · 正在刷新…"
+                : "缓存（" + Math.max(1, entry.ageMinutes()) + " 分钟前）· 正在刷新…");
+    }
+
+    /**
+     * 一批歌曲到达：按「首批 + 缓存尾巴未被覆盖的部分」重建列表。
+     *
+     * <p>需求方（2026-12-10）：新加的歌通常在歌单最上面，所以第一批（前 200 首）
+     * 一到就可以直接上屏做 diff —— 用户马上看到新歌出现在顶部，剩下的批次后台继续。
+     * 中途每批都落一次缓存，就算这时退出，下次进来也是带最新顶部的那一版。</p>
+     */
+    private void mergeBatch(List<Song> songs, int startIndex, boolean lastBatch) {
+        if (songs == null || songs.isEmpty()) {
+            return;
+        }
+        if (startIndex == receivedTracks.size()) {
+            receivedTracks.addAll(songs);
+        } else {
+            // 理论上不会发生（后端保证按序投递）；防御一下，避免重复堆叠
+            java.util.HashSet<Long> have = new java.util.HashSet<>();
+            for (Song s : receivedTracks) {
+                have.add(s.getId());
+            }
+            for (Song s : songs) {
+                if (have.add(s.getId())) {
+                    receivedTracks.add(s);
+                }
+            }
+        }
+
+        // 搜索/排序态下不做增量（顺序口径不同），等 onDone 统一 applyFilter
+        if (searchQuery.isEmpty() && sortMode == 0) {
+            java.util.HashSet<Long> have = new java.util.HashSet<>();
+            for (Song s : receivedTracks) {
+                have.add(s.getId());
+            }
+            displayList.clear();
+            displayList.addAll(receivedTracks);
+            for (Song s : cacheTail) {
+                if (s != null && !have.contains(s.getId())) {
+                    displayList.add(s);
+                }
+            }
+            allTracks.clear();
+            allTracks.addAll(displayList);
+            if (adapter != null) {
+                adapter.notifyDataSetChanged();
+            }
+            buildLetterGroups();
+            updateInfoRow();
+        }
+
+        loadingProgress = !lastBatch;
+        if (loadingProgress) {
+            tvStatus.setVisibility(View.VISIBLE);
+            tvStatus.setText("正在加载 " + receivedTracks.size() + "/"
+                    + Math.max(trackCount, receivedTracks.size()) + " 首…");
+        }
+        // 首批就落一次缓存：即使中途退出，下次也能秒开且顶部是最新的
+        if (startIndex == 0 || lastBatch) {
+            com.qinghe.music163pro.util.PlaylistSongCache.saveAsync(
+                    this, playlistId, trackCount,
+                    new ArrayList<>(displayList.isEmpty() ? receivedTracks : displayList));
         }
     }
 
@@ -817,50 +934,85 @@ public class PlaylistDetailActivity extends BaseWatchActivity {
         }
     }
 
+    /**
+     * 流式加载歌单曲目（方案 A/B）。
+     *
+     * <p>元信息先到（标题/创建者/统计行立刻刷新），之后每批 200 首到一批刷一批，
+     * 全部到齐后再做一次全量对齐（A-Z 分组重算 + 落缓存）。</p>
+     */
     private void loadPlaylistDetail(long playlistId) {
         String cookie = playerManager.getCookie();
-        MusicApiHelper.getPlaylistDetailWithMeta(playlistId, cookie, new MusicApiHelper.PlaylistDetailWithMetaCallback() {
-            @Override
-            public void onResult(List<Song> songs, int apiTrackCount, String apiCreator,
-                                 long apiCreatorUserId, int specialType, boolean subscribed) {
-                allTracks.clear();
-                allTracks.addAll(songs);
-                displayList.clear();
-                displayList.addAll(songs);
-                adapter.notifyDataSetChanged();
+        receivedTracks.clear();
+        MusicApiHelper.streamPlaylistTracks(playlistId, cookie,
+                new MusicApiHelper.PlaylistStreamCallback() {
+                    @Override
+                    public void onMeta(int apiTrackCount, String apiCreator, long apiCreatorUserId,
+                                       int specialType, boolean subscribed, int totalTracks) {
+                        if (apiCreatorUserId > 0) {
+                            creatorUserId = apiCreatorUserId;
+                        }
+                        isLikedPlaylist = (specialType == 5);
+                        isSubscribed = subscribed;
+                        if (apiCreator != null && !apiCreator.isEmpty()) {
+                            creator = apiCreator;
+                        }
+                        trackCount = apiTrackCount > 0 ? apiTrackCount : totalTracks;
+                        updateTitleText();
+                        updateCreatorLabel();
+                        loadPlaylistDynamic(playlistId);
+                        updateInfoRow();
+                        updateActionButtons();
+                        if (totalTracks > 0 && displayList.isEmpty()) {
+                            loadingProgress = true;
+                            tvStatus.setVisibility(View.VISIBLE);
+                            tvStatus.setText("正在加载 0/" + totalTracks + " 首…");
+                        }
+                    }
 
-                // Update metadata from API response (self-correct for all entry points)
-                trackCount = songs.size();
-                if (apiCreatorUserId > 0) {
-                    creatorUserId = apiCreatorUserId;
-                }
-                isLikedPlaylist = (specialType == 5);
-                isSubscribed = subscribed;
-                if (apiCreator != null && !apiCreator.isEmpty()) {
-                    creator = apiCreator;
-                }
+                    @Override
+                    public void onBatch(List<Song> songs, int startIndex, boolean lastBatch) {
+                        mergeBatch(songs, startIndex, lastBatch);
+                    }
 
-                updateTitleText();
-                updateCreatorLabel();
-                loadPlaylistDynamic(playlistId);
-                updateInfoRow();
-                if (songs.isEmpty()) {
-                    tvStatus.setVisibility(View.VISIBLE);
-                    tvStatus.setText("暂无歌曲");
-                } else {
-                    tvStatus.setVisibility(View.GONE);
-                    lvSongs.setVisibility(View.VISIBLE);
-                }
+                    @Override
+                    public void onDone(List<Song> allSongs) {
+                        receivedTracks.clear();
+                        receivedTracks.addAll(allSongs);
+                        allTracks.clear();
+                        allTracks.addAll(allSongs);
+                        // applyFilter 会按当前搜索词/排序方式重建 displayList、重算排序并刷新信息行
+                        applyFilter();
+                        buildLetterGroups();
+                        loadingProgress = false;
+                        trackCount = allSongs.size();
+                        updateInfoRow();
+                        updateStatusRow();
+                        if (allSongs.isEmpty()) {
+                            tvStatus.setVisibility(View.VISIBLE);
+                            tvStatus.setText("暂无歌曲");
+                        } else {
+                            tvStatus.setVisibility(View.GONE);
+                            lvSongs.setVisibility(View.VISIBLE);
+                            com.qinghe.music163pro.util.PlaylistSongCache.saveAsync(
+                                    PlaylistDetailActivity.this, playlistId, trackCount, allSongs);
+                        }
+                        updateActionButtons();
+                    }
 
-                // Refresh buttons with corrected metadata
-                updateActionButtons();
-            }
-
-            @Override
-            public void onError(String message) {
-                tvStatus.setText("加载失败: " + message);
-            }
-        });
+                    @Override
+                    public void onError(String message) {
+                        loadingProgress = false;
+                        if (displayList.isEmpty()) {
+                            tvStatus.setVisibility(View.VISIBLE);
+                            tvStatus.setText("加载失败: " + message);
+                        } else {
+                            // 有缓存撑着：不清列表，只提示刷新失败
+                            tvStatus.setVisibility(View.GONE);
+                            com.qinghe.music163pro.util.UiKit.toast(PlaylistDetailActivity.this,
+                                    "刷新失败，当前显示本地缓存");
+                        }
+                    }
+                });
     }
 
     /**

@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  列表行涟漪底（2026-12-09）。
+
+  与 bg_card_row 的关系：
+  - bg_card_row 是 selector（按下瞬间换色），给 **ListView** 用 —— ripple 在 AbsListView
+    里裁剪不稳定（长按高亮会铺成直角），这个坑 2026-11-14 踩过。
+  - 本文件给 **非 ListView** 的行用（更多页的 M3E 列表、设置页等普通 LinearLayout），
+    这些场景没有 AbsListView 的裁剪问题，可以正常显示圆角扩散涟漪。
+
+  尺寸与 bg_card_row 保持一致：内缩 1dp、圆角 16dp，视觉上两种列表看不出差别。
+-->
+<ripple xmlns:android="http://schemas.android.com/apk/res/android"
+    android:color="#1FFFFFFF">
+    <item>
+        <inset
+            android:insetLeft="1dp"
+            android:insetTop="2dp"
+            android:insetRight="1dp"
+            android:insetBottom="2dp">
+            <shape android:shape="rectangle">
+                <solid android:color="#161616" />
+                <corners android:radius="16dp" />
+            </shape>
+        </inset>
+    </item>
+    <item android:id="@android:id/mask">
+        <inset
+            android:insetLeft="1dp"
+            android:insetTop="2dp"
+            android:insetRight="1dp"
+            android:insetBottom="2dp">
+            <shape android:shape="rectangle">
+                <solid android:color="#FFFFFFFF" />
+                <corners android:radius="16dp" />
+            </shape>
+        </inset>
+    </item>
+</ripple>

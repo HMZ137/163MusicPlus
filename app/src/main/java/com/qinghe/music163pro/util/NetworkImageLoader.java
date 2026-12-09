@@ -157,6 +157,31 @@ public final class NetworkImageLoader {
         }
     }
 
+    /**
+     * 列表小图（方案 D，2026-12-10）。
+     *
+     * <p>列表里封面只有 40dp，用原图 URL 会下载 500×500 的大图再缩到 80px，
+     * 大歌单一次滚 500 行就是几百兆流量 + 一堆解码/GC。网易图床支持
+     * {@code ?param=NyN} 直接给缩略图，这里统一加上。</p>
+     */
+    public static void loadThumb(ImageView imageView, String imageUrl) {
+        load(imageView, thumbUrl(imageUrl, 120));
+    }
+
+    /** 给网易图床 URL 加缩略图参数；其它域名/已带参数的原样返回。 */
+    public static String thumbUrl(String url, int px) {
+        if (url == null || url.isEmpty() || px <= 0) {
+            return url;
+        }
+        if (url.contains("param=")) {
+            return url;
+        }
+        if (!url.contains("126.net")) {
+            return url;
+        }
+        return url + (url.indexOf('?') >= 0 ? "&" : "?") + "param=" + px + "y" + px;
+    }
+
     public static void load(ImageView imageView, String imageUrl) {
         if (imageView == null) {
             return;

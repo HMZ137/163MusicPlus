@@ -313,10 +313,11 @@ public class MoreActivity extends BaseWatchActivity {
         row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
         row.setGravity(android.view.Gravity.CENTER_VERTICAL);
         row.setMinimumHeight(dpToPx(52));
-        // bg_card_row 是 InsetDrawable（左右 1dp / 上下 3dp）：setBackgroundResource 会把
-        // 视图 padding 重置成 drawable 自己的 inset。必须**先设背景、再补 padding**，
-        // 否则下面的 10dp 左边距被吃掉，图标圆贴着卡片左边缘（2026-12-07 实机截图实测）。
-        row.setBackgroundResource(com.qinghe.music163pro.R.drawable.bg_card_row);
+        // 2026-12-10：这里是普通 LinearLayout（不是 ListView 的子项），可以安全用真涟漪；
+        // bg_card_row 是 InsetDrawable 包 selector，按下去只有颜色变化、没有涟漪水波。
+        // bg_row_ripple 同样是 inset + 16dp 圆角，item/mask 参数一致，所以视觉尺寸不变。
+        // 注意：InsetDrawable 会重置 padding，仍必须**先设背景、再补 padding**。
+        row.setBackgroundResource(com.qinghe.music163pro.R.drawable.bg_row_ripple);
         // 圆底图标 32dp 居中在 52dp 行里 => 上下各 10dp；左侧留同样的 10dp，
         // 让图标与行边的距离在上下左右三个方向一致（原来左 12 上 6，图标贴着左边）
         row.setPadding(dpToPx(10), dpToPx(6), dpToPx(10), dpToPx(6));

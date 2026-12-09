@@ -92,8 +92,14 @@ public class BackgroundSettingsActivity extends BaseWatchActivity {
         root.addView(buildButton("流体背景", v -> useFluidBackground()));
         btnBlur = buildButton("模糊强度", v -> cycleBlurStrength());
         root.addView(btnBlur);
-        // 2026-11-21：二级页背景入口暂时隐藏（需求方：改设置页背景要动大手术），
-        // isPageBackgroundEnabled 已强制 false，按钮不再展示；逻辑保留便于日后恢复。
+        // 2026-12-10（需求方）：恢复「页面背景」开关。
+        // 11-21 曾因为「清二级页根布局背景」影响面大而临时隐藏，现在 BaseWatchActivity
+        // 已经统一处理根布局清背景，开关可以放回来了（默认仍是关，不影响现有观感）。
+        btnPageBg = buildButton(
+                com.qinghe.music163pro.util.BackgroundUtil.isPageBackgroundEnabled(this)
+                        ? "页面背景：所有页面" : "页面背景：仅播放/歌词页",
+                v -> togglePageBackground());
+        root.addView(btnPageBg);
         root.addView(buildButton("恢复默认背景", v -> resetBackground()));
 
         refreshPreview();
