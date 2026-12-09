@@ -37,9 +37,15 @@ public class BackgroundSettingsActivity extends BaseWatchActivity {
     /** P1-10：二级页面背景开关按钮。 */
     private TextView btnPageBg;
 
+    // 2026-12-07 M3E：颜色跟随主题
+    private int onSurface;
+    private int surfaceHigh;
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        onSurface = com.qinghe.music163pro.util.ThemeManager.onSurface(this);
+        surfaceHigh = com.qinghe.music163pro.util.ThemeManager.surfaceContainerHigh(this);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(com.qinghe.music163pro.util.UiKit.COLOR_BG_SURFACE);
@@ -96,7 +102,7 @@ public class BackgroundSettingsActivity extends BaseWatchActivity {
     private View buildTitleBar() {
         TextView title = new TextView(this);
         title.setText("自定义背景");
-        title.setTextColor(0xFFFFFFFF);
+        title.setTextColor(onSurface);
         title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, px(15));
         title.setGravity(Gravity.CENTER);
         title.setPadding(px(12), px(10), px(12), px(6));
@@ -113,7 +119,7 @@ public class BackgroundSettingsActivity extends BaseWatchActivity {
         btn.setClickable(true);
         btn.setFocusable(true);
         android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-        bg.setColor(0xFF2D2D2D);
+        bg.setColor(surfaceHigh);
         bg.setCornerRadius(UiKit.dp(this, UiKit.DP_BUTTON_RADIUS));
         btn.setBackground(bg);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(

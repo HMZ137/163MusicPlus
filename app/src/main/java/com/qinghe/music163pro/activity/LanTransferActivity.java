@@ -43,9 +43,15 @@ public class LanTransferActivity extends BaseWatchActivity {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private boolean refreshing;
 
+    // 2026-12-07 M3E：颜色跟随主题
+    private int onSurface;
+    private int onSurfaceVariant;
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        onSurface = com.qinghe.music163pro.util.ThemeManager.onSurface(this);
+        onSurfaceVariant = com.qinghe.music163pro.util.ThemeManager.onSurfaceVariant(this);
         LocalLibraryCache.init(this);
 
         ScrollView scroll = new ScrollView(this);
@@ -66,7 +72,7 @@ public class LanTransferActivity extends BaseWatchActivity {
 
         TextView title = new TextView(this);
         title.setText("局域网传歌");
-        title.setTextColor(0xFFFFFFFF);
+        title.setTextColor(onSurface);
         title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,
                 getResources().getDimensionPixelSize(R.dimen.watch_title_text_size));
         title.setGravity(Gravity.CENTER);
@@ -97,7 +103,7 @@ titleParams.addRule(android.widget.RelativeLayout.ALIGN_PARENT_START);
         addrLp.setMargins(0, px(8), 0, px(8));
         addrCard.setLayoutParams(addrLp);
 
-        TextView addrLabel = bodyText(0xFF9A9A9A, 11);
+        TextView addrLabel = bodyText(onSurfaceVariant, 11);
         addrLabel.setText("电脑 / 手机浏览器打开");
         addrCard.addView(addrLabel);
 
@@ -107,17 +113,17 @@ titleParams.addRule(android.widget.RelativeLayout.ALIGN_PARENT_START);
         tvUrl.setPadding(px(4), px(6), px(4), px(6));
         addrCard.addView(tvUrl);
 
-        TextView addrTip = bodyText(0xFF757575, 11);
+        TextView addrTip = bodyText(onSurfaceVariant, 11);
         addrTip.setText("点击地址复制到剪贴板");
         addrCard.addView(addrTip);
         addrCard.setOnClickListener(v -> copyUrl());
         root.addView(addrCard);
 
-        tvCount = bodyText(0xFF9A9A9A, 12);
+        tvCount = bodyText(onSurfaceVariant, 12);
         root.addView(tvCount);
 
         // ── 三步指引 ──
-        TextView steps = bodyText(0xFF8A8A8A, 11);
+        TextView steps = bodyText(onSurfaceVariant, 11);
         steps.setGravity(Gravity.START);
         steps.setText("① 手表与电脑连同一个 Wi-Fi\n"
                 + "② 电脑浏览器打开上方地址\n"
@@ -145,7 +151,7 @@ titleParams.addRule(android.widget.RelativeLayout.ALIGN_PARENT_START);
         addActionRow(root, "发送文件到其它设备", "扫描同一 Wi-Fi 的手表，用系统选择器挑文件",
                 () -> startActivity(new android.content.Intent(this, LanSendActivity.class)));
 
-        root.addView(bodyText(0xFF757575, 10), new LinearLayout.LayoutParams(
+        root.addView(bodyText(onSurfaceVariant, 10), new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         ((TextView) root.getChildAt(root.getChildCount() - 1))
                 .setGravity(Gravity.CENTER);
@@ -315,7 +321,7 @@ titleParams.addRule(android.widget.RelativeLayout.ALIGN_PARENT_START);
 
         TextView arrow = new TextView(this);
         arrow.setText("›");
-        arrow.setTextColor(0xFF6B6577);
+        arrow.setTextColor(onSurfaceVariant);
         arrow.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14);
         arrow.setPadding(px(6), 0, 0, 0);
         row.addView(arrow);
@@ -341,7 +347,7 @@ titleParams.addRule(android.widget.RelativeLayout.ALIGN_PARENT_START);
             btnToggle.setText("停止");
         } else {
             tvStatus.setText("○ 服务已停止");
-            tvStatus.setTextColor(0xFF9A9A9A);
+            tvStatus.setTextColor(onSurfaceVariant);
             tvUrl.setText("—");
             tvCount.setText("点击下面的按钮开始");
             btnToggle.setText("开始");

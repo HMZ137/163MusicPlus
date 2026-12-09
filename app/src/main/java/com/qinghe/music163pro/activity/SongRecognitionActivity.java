@@ -50,9 +50,12 @@ public class SongRecognitionActivity extends BaseWatchActivity {
     private static final int SAMPLE_RATE = 16000;
     private static final int BYTES_PER_SECOND = SAMPLE_RATE * 2;
     private static final int MIN_SECONDS = 3;
-    private static final int MANUAL_MAX_SECONDS = 10;
-    private static final int AUTO_CHUNK_SECONDS = 3;
-    private static final int AUTO_CHUNK_BYTES = BYTES_PER_SECOND * AUTO_CHUNK_SECONDS;
+    // 2026-12-07 时长改进：网易官方/MeloX 惯例 3~15s，参考 Prism 的多节点策略
+    // （4/8/12s 递进识别），把手动上限从 10s 提到 12s，自动模式改递进窗口。
+    private static final int MANUAL_MAX_SECONDS = 12;
+    private static final int AUTO_MAX_WINDOW_SECONDS = 12;
+    /** 自动模式递进窗口：第 1 次用 4s、第 2 次 8s、之后都用最近 12s。 */
+    private static final int[] AUTO_WINDOW_STEPS = {4, 8, AUTO_MAX_WINDOW_SECONDS};
     private static final String MESSAGE_RECORD_TOO_SHORT = "录音不能小于三秒";
 
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -78,9 +81,18 @@ public class SongRecognitionActivity extends BaseWatchActivity {
     private Runnable countdownRunnable;
     private boolean pausedPlaybackForRecognition = false;
 
+    // 2026-12-07 M3E：颜色跟随主题
+    private int errorColor;
+    private int onSurface;
+    private int surfaceCont;
+    private int surfaceHigh;
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        errorColor = com.qinghe.music163pro.util.ThemeManager.resolveColor(this, com.qinghe.music163pro.R.attr.colorErrorRole, 0xFFFFB4AB);
+        onSurface = com.qinghe.music163pro.util.ThemeManager.onSurface(this);
+        surfaceCont = com.qinghe.music163pro.util.ThemeManager.surfaceContainer(this);
+        surfaceHigh = com.qinghe.music163pro.util.ThemeManager.surfaceContainerHigh(this);
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         if (prefs.getBoolean("keep_screen_on", false)) {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -100,7 +112,7 @@ public class SongRecognitionActivity extends BaseWatchActivity {
 
     private void buildUi() {
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(0xFF212121);
+        scroll.setBackgroundColor(surfaceCont);
         scroll.setFillViewport(true);
 
         LinearLayout root = new LinearLayout(this);
@@ -110,7 +122,7 @@ public class SongRecognitionActivity extends BaseWatchActivity {
 
         TextView title = new TextView(this);
         title.setText("听歌识曲");
-        title.setTextColor(0xFFFFFFFF);
+        title.setTextColor(onSurface);
         title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, px(20));
         title.setTypeface(title.getTypeface(), Typeface.BOLD);
         title.setGravity(Gravity.CENTER);
@@ -147,7 +159,7 @@ public class SongRecognitionActivity extends BaseWatchActivity {
         addSpacer(btnRecord, px(10));
 
         tvRecordLabel = new TextView(this);
-        tvRecordLabel.setTextColor(0xFFFFFFFF);
+        tvRecordLabel.setTextColor(onSurface);
         tvRecordLabel.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, px(15));
         tvRecordLabel.setTypeface(tvRecordLabel.getTypeface(), Typeface.BOLD);
         tvRecordLabel.setGravity(Gravity.CENTER);
@@ -254,27 +266,48 @@ public class SongRecognitionActivity extends BaseWatchActivity {
     }
 
     private void runAutoRecordingLoop(int sessionId) {
-        ByteArrayOutputStream chunkStream = new ByteArrayOutputStream();
+        // 2026-12-07 时长改进：参考 Prism 的多节点识别（4/8/12s 递进、命中即止）。
+        // 旧逻辑每 3s 切一个独立短块，频谱信息少、命中率低；且前面块失败后
+        // 后面的短块仍从头开始，重复劳动。改为**滚动保留最近 12s 音频**，
+        // 到达 4s / 8s 里程碑各识别一次，之后每 4s 用最近 12s 再识别，
+        // 每次都是更长、信息更全的窗口，命中即停。
+        ByteArrayOutputStream windowStream = new ByteArrayOutputStream();
         final long[] totalBytes = {0L};
+        final int[] stepIndex = {0};
+        final int[] nextTriggerSec = {AUTO_WINDOW_STEPS[0]};
+        final int maxWindowBytes = BYTES_PER_SECOND * AUTO_MAX_WINDOW_SECONDS;
         recordPcmUntilStopped(0, sessionId, bytes -> {
             totalBytes[0] += bytes.length;
             try {
-                chunkStream.write(bytes);
+                windowStream.write(bytes);
             } catch (Exception ignored) {
             }
-            byte[] buffered = chunkStream.toByteArray();
-            int offset = 0;
-            while (buffered.length - offset >= AUTO_CHUNK_BYTES) {
-                byte[] chunk = Arrays.copyOfRange(buffered, offset, offset + AUTO_CHUNK_BYTES);
-                offset += AUTO_CHUNK_BYTES;
-                enqueueAutoChunk(sessionId, chunk);
+            byte[] buffered = windowStream.toByteArray();
+            // 只保留最近 12s，避免内存无限增长
+            if (buffered.length > maxWindowBytes) {
+                windowStream.reset();
+                windowStream.write(buffered, buffered.length - maxWindowBytes, maxWindowBytes);
+                buffered = windowStream.toByteArray();
             }
-            if (offset > 0) {
-                chunkStream.reset();
-                if (buffered.length > offset) {
-                    chunkStream.write(buffered, offset, buffered.length - offset);
-                }
+
+            int recordedSeconds = (int) (totalBytes[0] / BYTES_PER_SECOND);
+            if (recordedSeconds < nextTriggerSec[0]) {
+                return;  // 未到下一个识别里程碑
             }
+            // 里程碑：4s / 8s / 12s，之后每 4s 用最近 12s 再识别一次
+            int windowSeconds = AUTO_WINDOW_STEPS[Math.min(stepIndex[0],
+                    AUTO_WINDOW_STEPS.length - 1)];
+            int wantBytes = Math.min(buffered.length, BYTES_PER_SECOND * windowSeconds);
+            byte[] chunk = Arrays.copyOfRange(buffered,
+                    buffered.length - wantBytes, buffered.length);
+            stepIndex[0]++;
+            // 下一次触发：还在递进阶段就走下一个里程碑，否则每 4s 一次
+            if (stepIndex[0] < AUTO_WINDOW_STEPS.length) {
+                nextTriggerSec[0] = AUTO_WINDOW_STEPS[stepIndex[0]];
+            } else {
+                nextTriggerSec[0] = recordedSeconds + 4;
+            }
+            enqueueAutoChunk(sessionId, chunk);
         });
 
         handler.post(() -> {
@@ -320,10 +353,14 @@ public class SongRecognitionActivity extends BaseWatchActivity {
                     audioRecord = null;
                     return null;
                 }
-                // These effects are optional on Android watches, but when available
-                // they further reduce echo/noise so the recorder is less likely to
-                // pick up the watch speaker output during recognition.
-                enableAudioEffects(audioRecord.getAudioSessionId());
+                // 2026-12-07 准度优化：故意不启用 AEC / NoiseSuppressor。
+                // 网易官方 audio/match demo（api-enhanced/public/audio_match_demo）
+                // 明确设置 echoCancellation:false / autoGainControl:false /
+                // noiseSuppression:false。 NoiseSuppressor 是按「人声」模型训练的，
+                // 会把音乐当噪声削弱；AEC 会把外部声源里的部分频率当回声抵消。
+                // 两者都会破坏音频指纹依赖的频谱峰，是准度的主要杀手。
+                // 播放在本页录音前已 pause（pausePlaybackIfNeeded），也没有自播放要消除。
+                // enableAudioEffects(audioRecord.getAudioSessionId());
                 audioRecord.startRecording();
             }
 
@@ -459,7 +496,7 @@ public class SongRecognitionActivity extends BaseWatchActivity {
         isRecognizing = true;
         handler.removeCallbacks(countdownRunnable);
         stopAudioRecordAsync();
-        setCircleButtonState(0xFF616161, false, "处理中");
+        setCircleButtonState(surfaceHigh, false, "处理中");
         if (isAutoMode()) {
             tvHint.setText("正在停止自动识别");
             tvStatus.setText("请稍候...");
@@ -521,7 +558,7 @@ public class SongRecognitionActivity extends BaseWatchActivity {
         setCircleButtonState(com.qinghe.music163pro.util.UiKit.COLOR_ACCENT, true, "开始录音");
         tvMode.setText(isAutoMode() ? "当前模式：自动识别" : "当前模式：手动暂停");
         if (isAutoMode()) {
-            tvHint.setText("点一下开始持续监听\n每三秒自动识别一次");
+            tvHint.setText("点一下开始持续监听\n4/8/12 秒递进识别，命中即停");
         } else {
             tvHint.setText("点一下开始录音\n录音结束后进行识别");
         }
@@ -531,19 +568,19 @@ public class SongRecognitionActivity extends BaseWatchActivity {
     }
 
     private void updateManualRecordingUi(int remainingSeconds) {
-        setCircleButtonState(0xFFD32F2F, true, "结束录音");
+        setCircleButtonState(errorColor, true, "结束录音");
         tvHint.setText("请让手表靠近声源\n录音时已暂停手表播放");
         tvStatus.setText("录音中 " + remainingSeconds + "s");
     }
 
     private void updateAutoRecordingUi() {
-        setCircleButtonState(0xFFD32F2F, true, "停止识别");
-        tvHint.setText("正在持续监听\n每三秒自动识别一次");
+        setCircleButtonState(errorColor, true, "停止识别");
+        tvHint.setText("正在持续监听\n4/8/12 秒递进识别，命中即停");
         tvStatus.setText("自动识别中，等待结果...");
     }
 
     private void updateProcessingUi() {
-        setCircleButtonState(0xFF616161, false, "识别中");
+        setCircleButtonState(surfaceHigh, false, "识别中");
         tvHint.setText("正在生成指纹并请求接口");
         tvStatus.setText("请稍候...");
     }

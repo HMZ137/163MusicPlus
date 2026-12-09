@@ -243,10 +243,13 @@ public final class UiKit {
     public static com.google.android.material.card.MaterialCardView m3Card(Context c) {
         com.google.android.material.card.MaterialCardView card =
                 new com.google.android.material.card.MaterialCardView(c);
-        card.setCardBackgroundColor(COLOR_CARD);
+        // 2026-12-07 玻璃质感：卡片保持约 82% 不透明，让页面底层的主题色晕染透上来，
+        // 再叠一圈 10% 白描边模拟玻璃反光边。文字对比度仍由 onSurface 保证。
+        card.setCardBackgroundColor(withAlpha(COLOR_CARD, 0xA8));
+        card.setStrokeWidth(dp(c, 1));
+        card.setStrokeColor(withAlpha(0xFFFFFFFF, 0x2A));
         card.setRadius(dp(c, DP_CARD_RADIUS));
         card.setCardElevation(0f);
-        card.setStrokeWidth(0);
         card.setUseCompatPadding(false);
         card.setPreventCornerOverlap(false);
         return card;
@@ -550,6 +553,86 @@ public final class UiKit {
         // 2026-12-07：13sp 下只换颜色太难分辨，选中再加一档字重
         tab.setTypeface(null, selected
                 ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
+    }
+
+    /** 设置项：页面主题色晕染开关（2026-12-07）。 */
+    public static final String PREF_THEME_GLOW = "ui_theme_glow";
+    /** 设置项：列表顶部渐隐开关（2026-12-07）。 */
+    public static final String PREF_LIST_FADE = "ui_list_fade";
+
+    /** 读取上述两个界面效果的开关（默认关闭，由用户在设置里主动开启）。 */
+    public static boolean isEffectEnabled(Context c, String key) {
+        if (c == null) {
+            return false;
+        }
+        return c.getSharedPreferences("music163_settings", Context.MODE_PRIVATE)
+                .getBoolean(key, false);
+    }
+
+    /**
+     * 给页面根布局叠一层「主题色晕染」（2026-12-07）。
+     *
+     * <p>晕染是半透明径向渐变，所以纯色底、背景图底都能叠；已有 LayerDrawable
+     * （可能已经叠过）和带状态的 RippleDrawable 直接跳过，避免重复或丢状态。</p>
+     *
+     * <p>结构是 LayerDrawable：原背景在下、晕染在上、内容仍在两者之上，
+     * 因此不影响任何可读性。</p>
+     */
+    public static void attachThemeGlow(View root) {
+        if (root == null) {
+            return;
+        }
+        if (Boolean.TRUE.equals(root.getTag(com.qinghe.music163pro.R.id.tag_theme_glow))) {
+            return;
+        }
+        android.graphics.drawable.Drawable bg = root.getBackground();
+        if (bg instanceof android.graphics.drawable.LayerDrawable
+                || bg instanceof android.graphics.drawable.RippleDrawable) {
+            return;
+        }
+        android.graphics.drawable.Drawable glow =
+                new com.qinghe.music163pro.widget.ThemeGlowDrawable(COLOR_ACCENT);
+        android.graphics.drawable.Drawable newBg = bg == null ? glow
+                : new android.graphics.drawable.LayerDrawable(
+                        new android.graphics.drawable.Drawable[]{bg, glow});
+        root.setBackground(newBg);
+        root.setTag(com.qinghe.music163pro.R.id.tag_theme_glow, Boolean.TRUE);
+    }
+
+    /**
+     * 列表顶部渐隐（2026-12-07 最终方案）。
+     *
+     * <p>用 {@link com.qinghe.music163pro.widget.TopFadeMaskDrawable} 作为列表的 foreground，
+     * 通过 DST_OUT 把列表顶部的内容**真透明化**，露出底下带晕染的背景。
+     * 相比「盖一块颜色」的做法：没有色差、不会把卡片硬切断、颜色天然跟主题走。</p>
+     *
+     * <p>只作用在列表自身范围，因此不会压到标题栏/返回按钮，滚动与标题栏收起时也自动跟随。</p>
+     */
+    public static void attachListTopFade(android.app.Activity activity, View list) {
+        if (activity == null || !(list instanceof ViewGroup)) {
+            return;
+        }
+        ViewGroup group = (ViewGroup) list;
+        // 已经挂过就别重复挂
+        if (Boolean.TRUE.equals(group.getTag(com.qinghe.music163pro.R.id.tag_list_fade))) {
+            return;
+        }
+        group.setTag(com.qinghe.music163pro.R.id.tag_list_fade, Boolean.TRUE);
+        final com.qinghe.music163pro.widget.TopFadeMaskDrawable mask =
+                new com.qinghe.music163pro.widget.TopFadeMaskDrawable(dp(activity, 18));
+        group.setForeground(mask);
+
+        // 静止在第一屏时完全不擦（内容不该无故变淡），只有能向上滚时才淡入
+        final Runnable sync = () -> {
+            int target = group.canScrollVertically(-1) ? 255 : 0;
+            if (mask.getMaskAlpha() != target) {
+                mask.setAlpha(target);
+                group.invalidate();
+            }
+        };
+        group.post(sync);
+        group.setOnScrollChangeListener(
+                (v, sx, sy, osx, osy) -> sync.run());
     }
 
     /**

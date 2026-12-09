@@ -1,121 +1,132 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout
-    xmlns:android="http://schemas.android.com/apk/res/android"
+<!--
+  验证码登录（2026-12-07 M3E 重写）。
+  原版写死 @color/white / @color/gray_text，切主题时文字与控件不跟随；
+  这里全部换成 M3 语义色 attr，按钮统一胶囊（Widget.App.Button），
+  背景保持页面底色（顶部晕染由 BaseWatchActivity 统一叠加）。
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/bg_dark"
     android:orientation="vertical">
 
-    <!-- G3：标题栏固定在此，不随下方列表滚动（可上滑收起 / 下滑展开） -->
+    <!-- 标题栏固定，不随内容滚动 -->
     <TextView
-            android:id="@+id/tv_sms_login_title"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:gravity="center"
-            android:text="@string/sms_login"
-            android:textColor="@color/white"
-            android:textSize="@dimen/watch_title_text_size"
-            android:textStyle="bold"
-            android:paddingBottom="6dp" />
+        android:id="@+id/tv_sms_login_title"
+        android:layout_width="match_parent"
+        android:layout_height="44dp"
+        android:gravity="center"
+        android:letterSpacing="0.05"
+        android:paddingBottom="6dp"
+        android:text="@string/sms_login"
+        android:textColor="?attr/colorOnSurface"
+        android:textSize="@dimen/watch_title_text_size"
+        android:textStyle="bold" />
 
     <ScrollView
-    xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent"
-    android:background="@color/bg_dark"
-    android:layout_height="0dp"
-    android:layout_weight="1"
-    android:fillViewport="true">
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:fillViewport="true"
+        android:scrollbars="none">
 
         <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:gravity="center_horizontal"
-        android:orientation="vertical"
-        android:padding="8dp">
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingStart="10dp"
+            android:paddingTop="14dp"
+            android:paddingEnd="10dp"
+            android:paddingBottom="12dp">
 
-            <!-- Phone number -->
+            <!-- 手机号 -->
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:paddingBottom="4dp"
                 android:text="@string/phone_label"
-                android:textColor="@color/gray_text"
-                android:textSize="11sp"
-                android:paddingBottom="2dp" />
+                android:textColor="?attr/colorOnSurfaceVariant"
+                android:textSize="11sp" />
 
             <EditText
                 android:id="@+id/et_phone"
                 android:layout_width="match_parent"
-                android:layout_height="36dp"
+                android:layout_height="38dp"
                 android:background="@drawable/bg_search_box"
+                android:gravity="center_vertical"
                 android:hint="@string/phone_hint"
                 android:inputType="phone"
-                android:paddingLeft="10dp"
-                android:paddingRight="10dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
                 android:singleLine="true"
-                android:textColor="@color/white"
-                android:textColorHint="@color/gray_text"
+                android:textColor="?attr/colorOnSurface"
+                android:textColorHint="?attr/colorOnSurfaceVariant"
                 android:textSize="13sp" />
 
-            <!-- Send code button -->
-            <TextView
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/btn_send_code"
+                style="@style/Widget.App.Button.Outlined"
                 android:layout_width="match_parent"
-                android:layout_height="34dp"
-                android:layout_marginTop="4dp"
-                android:background="@drawable/bg_btn_accent"
-                android:gravity="center"
+                android:layout_height="36dp"
+                android:layout_marginTop="6dp"
+                android:minHeight="0dp"
+                android:minWidth="0dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:maxLines="1"
                 android:text="@string/send_code"
-                android:textColor="@color/white"
                 android:textSize="13sp"
-                android:clickable="true"
-                android:focusable="true" />
+                android:textAllCaps="false" />
 
-            <!-- Verification code -->
+            <!-- 验证码 -->
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:paddingTop="10dp"
+                android:paddingBottom="4dp"
                 android:text="@string/code_label"
-                android:textColor="@color/gray_text"
-                android:textSize="11sp"
-                android:paddingTop="6dp"
-                android:paddingBottom="2dp" />
+                android:textColor="?attr/colorOnSurfaceVariant"
+                android:textSize="11sp" />
 
             <EditText
                 android:id="@+id/et_code"
                 android:layout_width="match_parent"
-                android:layout_height="36dp"
+                android:layout_height="38dp"
                 android:background="@drawable/bg_search_box"
+                android:gravity="center_vertical"
                 android:hint="@string/code_hint"
                 android:inputType="number"
-                android:paddingLeft="10dp"
-                android:paddingRight="10dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
                 android:singleLine="true"
-                android:textColor="@color/white"
-                android:textColorHint="@color/gray_text"
+                android:textColor="?attr/colorOnSurface"
+                android:textColorHint="?attr/colorOnSurfaceVariant"
                 android:textSize="13sp" />
 
-            <!-- Login button -->
-            <TextView
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/btn_sms_login"
+                style="@style/Widget.App.Button"
                 android:layout_width="match_parent"
-                android:layout_height="34dp"
-                android:layout_marginTop="4dp"
-                android:background="@drawable/bg_btn_accent"
-                android:gravity="center"
+                android:layout_height="38dp"
+                android:layout_marginTop="10dp"
+                android:minHeight="0dp"
+                android:minWidth="0dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:maxLines="1"
                 android:text="@string/login"
-                android:textColor="@color/white"
-                android:textSize="13sp"
-                android:clickable="true"
-                android:focusable="true" />
+                android:textSize="14sp"
+                android:textAllCaps="false" />
 
-            <!-- Status text -->
             <TextView
                 android:id="@+id/tv_sms_status"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
+                android:layout_marginTop="8dp"
                 android:gravity="center"
-                android:textColor="@color/gray_text"
+                android:textColor="?attr/colorOnSurfaceVariant"
                 android:textSize="11sp" />
 
         </LinearLayout>

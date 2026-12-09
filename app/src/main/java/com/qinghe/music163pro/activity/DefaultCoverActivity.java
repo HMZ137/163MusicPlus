@@ -22,9 +22,16 @@ public class DefaultCoverActivity extends BaseWatchActivity {
     private static final int REQ_PICK = 4102;
     private ImageView preview;
 
+    // 2026-12-07 M3E：颜色跟随主题
+    private int onSurface;
+    private int surfaceCont;
+    private int surfaceHigh;
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        onSurface = com.qinghe.music163pro.util.ThemeManager.onSurface(this);
+        surfaceCont = com.qinghe.music163pro.util.ThemeManager.surfaceContainer(this);
+        surfaceHigh = com.qinghe.music163pro.util.ThemeManager.surfaceContainerHigh(this);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(getResources().getColor(R.color.bg_dark));
@@ -51,7 +58,7 @@ public class DefaultCoverActivity extends BaseWatchActivity {
         if (cur != null) {
             preview.setImageBitmap(cur);
         } else {
-            preview.setBackgroundColor(0xFF2A2A2A);
+            preview.setBackgroundColor(surfaceHigh);
         }
         preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
         preview.setMinimumHeight(dpToPx(120));
@@ -89,10 +96,10 @@ public class DefaultCoverActivity extends BaseWatchActivity {
         btn.setPadding(dpToPx(12), dpToPx(12), dpToPx(12), dpToPx(12));
         // 代码 ripple：涟漪色用运行时主题色（含自定义 hex）
         android.graphics.drawable.GradientDrawable bd = new android.graphics.drawable.GradientDrawable();
-        bd.setColor(0xFF1E1F24);
+        bd.setColor(surfaceCont);
         bd.setCornerRadius(dpToPx(14));
         android.graphics.drawable.GradientDrawable mk = new android.graphics.drawable.GradientDrawable();
-        mk.setColor(0xFFFFFFFF);
+        mk.setColor(onSurface);
         mk.setCornerRadius(dpToPx(14));
         btn.setBackground(new android.graphics.drawable.RippleDrawable(
                 android.content.res.ColorStateList.valueOf(
@@ -115,7 +122,7 @@ public class DefaultCoverActivity extends BaseWatchActivity {
             preview.setImageBitmap(cur);
         } else {
             preview.setImageBitmap(null);
-            preview.setBackgroundColor(0xFF2A2A2A);
+            preview.setBackgroundColor(surfaceHigh);
         }
     }
 

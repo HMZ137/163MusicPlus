@@ -67,6 +67,10 @@ public class PlaybackStatsActivity extends BaseWatchActivity {
         addStatRow("播放次数", summary.totalPlayCount + " 次");
         addStatRow("统计到的歌曲", summary.trackedSongCount + " 首");
 
+        // 2026-12-08：同时拉一份「官方口径」的听歌排行，
+        // 便于确认手表播放是否真的同步进了账号（官方 APP 里能看到同一份数据）
+        loadOfficialRank();
+
         List<PlaybackStats.TrackStat> top = PlaybackStats.getTopTracks(this, TOP_TRACK_LIMIT);
         addSectionTitle("最常听");
         if (top.isEmpty()) {
@@ -85,8 +89,81 @@ public class PlaybackStatsActivity extends BaseWatchActivity {
         }
     }
 
-    private void addStatRow(String label, String value) {
-        LinearLayout row = new LinearLayout(this);
+    /**
+     * 拉官方「本周听歌排行」（{@code /api/v1/play/record}，uid/type 必须走 URL）。
+     *
+     * <p>这是判断手表播放是否真的写进账号最直接的依据 —— 与官方 APP 里看到的是同一份数据。
+     * 界面上的本地统计是自己数的，官方排行则是服务端的口径，两者对照就能确认同步是否生效。</p>
+     */
+    private void loadOfficialRank() {
+        final com.qinghe.music163pro.player.MusicPlayerManager pm =
+                com.qinghe.music163pro.player.MusicPlayerManager.getInstance();
+        final String cookie = pm == null ? null : pm.getCookie();
+        if (cookie == null || cookie.isEmpty()) {
+            return;
+        }
+        com.qinghe.music163pro.api.MusicApiHelper.getUserAccount(cookie,
+                new com.qinghe.music163pro.api.MusicApiHelper.AccountCallback() {
+                    @Override
+                    public void onResult(org.json.JSONObject account) {
+                        long uid = 0;
+                        org.json.JSONObject acc = account.optJSONObject("account");
+                        if (acc != null) {
+                            uid = acc.optLong("id", 0);
+                        }
+                        if (uid <= 0) {
+                            org.json.JSONObject profile = account.optJSONObject("profile");
+                            if (profile != null) {
+                                uid = profile.optLong("userId", 0);
+                            }
+                        }
+                        if (uid > 0) {
+                            fetchWeeklyRecord(uid, cookie);
+                        }
+                    }
+
+                    @Override
+                    public void onError(String message) {
+                        // 拿不到账号就安静跳过，本地统计仍可用
+                    }
+                });
+    }
+
+    private void fetchWeeklyRecord(long uid, String cookie) {
+        com.qinghe.music163pro.api.MusicApiHelper.getUserRecord(uid, 1, cookie,
+                new com.qinghe.music163pro.api.MusicApiHelper.UserRecordCallback() {
+                    @Override
+                    public void onResult(
+                            List<com.qinghe.music163pro.api.MusicApiHelper.RecordItem> items) {
+                        if (contentLayout == null || isFinishing()) {
+                            return;
+                        }
+                        addSectionTitle("官方 · 本周听歌排行");
+                        if (items.isEmpty()) {
+                            addHint("官方本周还没有记录");
+                            return;
+                        }
+                        int n = Math.min(5, items.size());
+                        for (int i = 0; i < n; i++) {
+                            com.qinghe.music163pro.api.MusicApiHelper.RecordItem it = items.get(i);
+                            String title = (i + 1) + ". " + safe(it.song.getName());
+                            String subtitle = safe(it.song.getArtist()) + " · "
+                                    + it.playCount + " 次";
+                            addTrackRow(title, subtitle);
+                        }
+                    }
+
+                    @Override
+                    public void onError(String message) {
+                        if (contentLayout != null && !isFinishing()) {
+                            addSectionTitle("官方 · 本周听歌排行");
+                            addHint("加载失败：" + message);
+                        }
+                    }
+                });
+    }
+
+    private void addStatRow(String label, String value) {        LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dpToPx(10), dpToPx(7), dpToPx(10), dpToPx(7));

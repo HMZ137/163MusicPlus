@@ -47,9 +47,19 @@ public class ProfileActivity extends BaseWatchActivity {
     /** 收藏专辑数（/album/sublist 的 count）；-1 = 未取到，不显示该行。 */
     private int subscribedAlbumCount = -1;
 
+    // 2026-12-07 M3E：颜色跟随主题
+    private int onSurface;
+    private int onSurfaceVariant;
+    private int surfaceHigh;
+    private int surfaceCont;
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        onSurface = com.qinghe.music163pro.util.ThemeManager.onSurface(this);
+        onSurfaceVariant = com.qinghe.music163pro.util.ThemeManager.onSurfaceVariant(this);
+        surfaceHigh = com.qinghe.music163pro.util.ThemeManager.surfaceContainerHigh(this);
+        surfaceCont = com.qinghe.music163pro.util.ThemeManager.surfaceContainer(this);
 
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         if (prefs.getBoolean("keep_screen_on", false)) {
@@ -69,7 +79,7 @@ public class ProfileActivity extends BaseWatchActivity {
 
         TextView title = new TextView(this);
         title.setText("个人中心");
-        title.setTextColor(0xFFFFFFFF);
+        title.setTextColor(onSurface);
         title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, px(15));
         title.setGravity(Gravity.CENTER);
         title.setPadding(0, 0, 0, px(8));
@@ -80,7 +90,7 @@ public class ProfileActivity extends BaseWatchActivity {
 
         TextView loading = new TextView(this);
         loading.setText("加载中...");
-        loading.setTextColor(0xFF757575);
+        loading.setTextColor(onSurfaceVariant);
         loading.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, px(13));
         loading.setGravity(Gravity.CENTER);
         loading.setTag("loading");
@@ -101,7 +111,7 @@ public class ProfileActivity extends BaseWatchActivity {
         avatarView.setScaleType(ImageView.ScaleType.CENTER_CROP);
         GradientDrawable avatarBg = new GradientDrawable();
         avatarBg.setShape(GradientDrawable.OVAL);
-        avatarBg.setColor(0xFF333333);
+        avatarBg.setColor(surfaceHigh);
         avatarView.setBackground(avatarBg);
         avatarView.setClipToOutline(true);
         avatarView.setClickable(true);
@@ -283,7 +293,7 @@ public class ProfileActivity extends BaseWatchActivity {
         barLp.bottomMargin = px(6);
         bar.setLayoutParams(barLp);
         GradientDrawable barBg = new GradientDrawable();
-        barBg.setColor(0xFF333333);
+        barBg.setColor(surfaceHigh);
         barBg.setCornerRadius(px(3));
         bar.setBackground(barBg);
         // 权重必须是 >0 的浮点，进度为 0 时给个极小值占位
@@ -311,7 +321,7 @@ public class ProfileActivity extends BaseWatchActivity {
         if (!info.isEmpty()) {
             TextView tvInfo = new TextView(this);
             tvInfo.setText(info);
-            tvInfo.setTextColor(0xFF888888);
+            tvInfo.setTextColor(onSurfaceVariant);
             tvInfo.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, px(11));
             tvInfo.setPadding(0, px(4), 0, 0);
             cardInner.addView(tvInfo);
@@ -431,7 +441,7 @@ public class ProfileActivity extends BaseWatchActivity {
         contentLayout.removeAllViews();
         TextView title = new TextView(this);
         title.setText("个人中心");
-        title.setTextColor(0xFFFFFFFF);
+        title.setTextColor(onSurface);
         title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, px(15));
         title.setGravity(Gravity.CENTER);
         title.setPadding(0, 0, 0, px(8));
@@ -439,7 +449,7 @@ public class ProfileActivity extends BaseWatchActivity {
         buildAvatarHeader();
         TextView loading = new TextView(this);
         loading.setText("加载中...");
-        loading.setTextColor(0xFF757575);
+        loading.setTextColor(onSurfaceVariant);
         loading.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, px(13));
         loading.setGravity(Gravity.CENTER);
         loading.setTag("loading");
@@ -512,7 +522,7 @@ public class ProfileActivity extends BaseWatchActivity {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(px(12), px(14), px(12), px(14));
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0xFF1E1E1E);
+        bg.setColor(surfaceCont);
         bg.setCornerRadius(UiKit.cardRadiusPx(this));
         row.setBackground(bg);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
@@ -522,13 +532,13 @@ public class ProfileActivity extends BaseWatchActivity {
 
         TextView tvLabel = new TextView(this);
         tvLabel.setText(label);
-        tvLabel.setTextColor(0xFF999999);
+        tvLabel.setTextColor(onSurfaceVariant);
         tvLabel.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, px(13));
         row.addView(tvLabel);
 
         TextView tvValue = new TextView(this);
         tvValue.setText(value);
-        tvValue.setTextColor(0xFFFFFFFF);
+        tvValue.setTextColor(onSurface);
         tvValue.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, px(14));
         tvValue.setGravity(Gravity.END);
         tvValue.setPadding(px(8), 0, 0, 0);

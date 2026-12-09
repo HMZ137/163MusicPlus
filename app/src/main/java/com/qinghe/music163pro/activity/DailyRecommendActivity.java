@@ -23,6 +23,8 @@ import java.util.List;
  */
 public class DailyRecommendActivity extends BaseWatchActivity {
 
+    private static final int REQUEST_DAILY_HISTORY = 0x52;
+
     private final List<Song> songs = new ArrayList<>();
     private ArrayAdapter<Song> adapter;
     private TextView tvStatus;
@@ -36,6 +38,17 @@ public class DailyRecommendActivity extends BaseWatchActivity {
         // 标题栏要撑到浮动返回按钮的占位高度，否则按钮会压住列表第一行的封面
         com.qinghe.music163pro.util.WatchBackButton.applyTitleBarInset(
                 this, findViewById(R.id.tv_title));
+        // 2026-12-07 修「每日推荐」被省略成「每...」：
+        // applyTitleBarInset 已给标题栏容器设了 paddingStart=返回键占位，
+        // 而 centerTitleBetweenActions 又给标题本身设 marginStart/marginEnd，
+        // 叠加 0dp+weight 布局后把可用宽度吃掉两遍。这里不再叠加，标题栏容器
+        // 的 paddingStart 已经让开返回键、右侧图标作为兄弟 view 自然占位，
+        // 标题用 match_parent 在剩余空间里居中即可，4 个字完全放得下。
+        // 只有一个功能，直接用历史图标一步跳转，不再套 ☰ 菜单多点一下
+        View btnHistory = findViewById(R.id.btn_daily_history);
+        if (btnHistory != null) {
+            btnHistory.setOnClickListener(v -> openDailyHistory());
+        }
 
         tvStatus = findViewById(R.id.tv_status);
         listView = findViewById(R.id.lv_daily_songs);
@@ -88,6 +101,11 @@ public class DailyRecommendActivity extends BaseWatchActivity {
                 adapter.notifyDataSetChanged();
                 tvStatus.setText(result.isEmpty() ? "暂无推荐歌曲" : result.size() + " 首歌曲");
                 listView.setVisibility(result.isEmpty() ? View.GONE : View.VISIBLE);
+                // 2026-12-07：成功加载当天日推后存一份快照，供「浏览历史日推」回看
+                if (!result.isEmpty()) {
+                    com.qinghe.music163pro.util.DailyRecommendHistory.save(
+                            com.qinghe.music163pro.util.DailyRecommendHistory.today(), result);
+                }
             }
 
             @Override
@@ -96,6 +114,43 @@ public class DailyRecommendActivity extends BaseWatchActivity {
                 listView.setVisibility(View.GONE);
             }
         });
+    }
+
+    /** 右上角历史图标：一步跳到日期选择页。 */
+    private void openDailyHistory() {
+        if (com.qinghe.music163pro.util.DailyRecommendHistory.listDates().isEmpty()) {
+            com.qinghe.music163pro.util.UiKit.toast(this, "暂无历史记录");
+            return;
+        }
+        startActivityForResult(
+                new Intent(this, DailyHistoryActivity.class), REQUEST_DAILY_HISTORY);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_DAILY_HISTORY || resultCode != RESULT_OK || data == null) {
+            return;
+        }
+        String date = data.getStringExtra(DailyHistoryActivity.EXTRA_RESULT_DATE);
+        if (date != null && !date.isEmpty()) {
+            loadHistoryDate(date);
+        }
+    }
+
+    /** 加载指定日期的历史日推快照（不覆盖当天缓存）。 */
+    private void loadHistoryDate(String date) {
+        List<Song> history = com.qinghe.music163pro.util.DailyRecommendHistory.load(date);
+        if (history.isEmpty()) {
+            com.qinghe.music163pro.util.UiKit.toast(this, "该日期没有历史记录");
+            return;
+        }
+        songs.clear();
+        songs.addAll(history);
+        adapter.notifyDataSetChanged();
+        tvStatus.setText(date + " · " + history.size() + " 首（历史）");
+        listView.setVisibility(View.VISIBLE);
+        listView.setSelection(0);
     }
 
     private void playFromDailyRecommend(int index) {

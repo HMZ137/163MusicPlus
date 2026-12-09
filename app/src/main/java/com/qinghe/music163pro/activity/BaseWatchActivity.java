@@ -10,6 +10,7 @@ import androidx.appcompat.app.AppCompatActivity;
 
 import com.google.android.material.button.MaterialButton;
 import com.qinghe.music163pro.R;
+import com.qinghe.music163pro.util.UiKit;
 import com.qinghe.music163pro.util.UiScale;
 import com.qinghe.music163pro.util.WatchBackButton;
 import com.qinghe.music163pro.util.WatchUiUtils;
@@ -135,6 +136,16 @@ public abstract class BaseWatchActivity extends AppCompatActivity {
             }
         } catch (Throwable ignored) {
         }
+        // 2026-12-07：主题色晕染放最后，避免被前面的背景处理覆盖
+        try {
+            applyThemeGlow();
+        } catch (Throwable ignored) {
+        }
+        // 2026-12-07：列表卡片靠近标题栏时自动淡出
+        try {
+            applyListFade();
+        } catch (Throwable ignored) {
+        }
     }
 
     /** 递归给所有 TextView 挂字体（自定义字体功能用）。 */
@@ -179,6 +190,120 @@ public abstract class BaseWatchActivity extends AppCompatActivity {
         super.setContentView(view, params);
         attachBackButton();
         applyScrollBottomInset();
+    }
+
+    /**
+     * 页面是否需要「列表靠近标题栏时自动淡出」。默认开启；不需要的页面覆盖为 false。
+     */
+    protected boolean shouldApplyListFade() {
+        return true;
+    }
+
+    /**
+     * 2026-12-07：让页面里所有列表的卡片在靠近标题栏时自己淡出。
+     *
+     * <p>不盖遮罩 —— 直接改列表项 alpha，卡片越贴近标题栏越透明，露出下面的晕染。
+     * post 两次是为了覆盖 ViewPager2 里懒加载的 Fragment 列表（第一次可能还没建出来）。</p>
+     */
+    private void applyListFade() {
+        if (!shouldApplyListFade()) {
+            return;
+        }
+        if (!UiKit.isEffectEnabled(this, UiKit.PREF_LIST_FADE)) {
+            return;
+        }
+        final View content = findViewById(android.R.id.content);
+        if (!(content instanceof ViewGroup)) {
+            return;
+        }
+        content.post(() -> attachTopFadeToLists(content));
+        content.postDelayed(() -> attachTopFadeToLists(content), 600);
+    }
+
+    private void attachTopFadeToLists(View root) {
+        List<ViewGroup> lists = new ArrayList<>();
+        collectLists(root, lists);
+        if (lists.isEmpty()) {
+            return;
+        }
+        // 只给最上面那个列表盖遮罩（一页通常只有一个主列表）
+        ViewGroup list = lists.get(0);
+        // 去重交给 UiKit 自己（它内部会检查 tag）——
+        // 这里若先 setTag，UiKit 会以为"已挂过"直接 return，foreground 永远挂不上
+        try {
+            UiKit.attachListTopFade(this, list);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * 递归收集列表控件。ViewPager2 内部那个 RecyclerView 是横向翻页用的，
+     * 不能当列表处理（会把整页变透明），只深入它的页面内容找真正的列表。
+     */
+    private void collectLists(View v, List<ViewGroup> out) {
+        if (!(v instanceof ViewGroup)) {
+            return;
+        }
+        if (v instanceof androidx.viewpager2.widget.ViewPager2) {
+            androidx.viewpager2.widget.ViewPager2 vp =
+                    (androidx.viewpager2.widget.ViewPager2) v;
+            for (int i = 0; i < vp.getChildCount(); i++) {
+                View child = vp.getChildAt(i);
+                if (child instanceof androidx.recyclerview.widget.RecyclerView) {
+                    androidx.recyclerview.widget.RecyclerView inner =
+                            (androidx.recyclerview.widget.RecyclerView) child;
+                    for (int j = 0; j < inner.getChildCount(); j++) {
+                        collectLists(inner.getChildAt(j), out);
+                    }
+                } else {
+                    collectLists(child, out);
+                }
+            }
+            return;
+        }
+        if (v instanceof androidx.recyclerview.widget.RecyclerView
+                || v instanceof android.widget.AbsListView) {
+            out.add((ViewGroup) v);
+            return;
+        }
+        ViewGroup g = (ViewGroup) v;
+        for (int i = 0; i < g.getChildCount(); i++) {
+            collectLists(g.getChildAt(i), out);
+        }
+    }
+
+    /**
+     * 页面是否需要顶部主题色晕染。默认开启；主播放页自带封面/自定义背景体系，返回 false。
+     */
+    protected boolean shouldApplyThemeGlow() {
+        return true;
+    }
+
+    /**
+     * 2026-12-07：给页面叠一层由主题色派生的顶部晕染（详见 {@link UiKit#attachThemeGlow}）。
+     *
+     * <p>必须在 {@code onPostCreate} 的**最后**调用：前面可能因为「二级页面背景」把
+     * 根布局背景清空、改铺到 content 上，先加会被抹掉。</p>
+     */
+    private void applyThemeGlow() {
+        if (!shouldApplyThemeGlow()) {
+            return;
+        }
+        if (!UiKit.isEffectEnabled(this, UiKit.PREF_THEME_GLOW)) {
+            return;
+        }
+        View content = findViewById(android.R.id.content);
+        if (!(content instanceof ViewGroup)) {
+            return;
+        }
+        ViewGroup vg = (ViewGroup) content;
+        if (vg.getChildCount() == 0) {
+            return;
+        }
+        View pageRoot = vg.getChildAt(0);
+        // 背景图铺在 content 上时叠 content（盖住整页）；否则叠根布局
+        View target = content.getBackground() != null ? content : pageRoot;
+        UiKit.attachThemeGlow(target);
     }
 
     /**

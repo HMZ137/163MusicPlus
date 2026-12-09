@@ -179,12 +179,19 @@ public final class BackgroundUtil {
         }
     }
 
+    /** 关闭模糊时的最长边上限：屏幕级清晰度，避免超大原图占内存，又足够锐利。 */
+    private static final int SHARP_MAX_EDGE = 1024;
+
     /**
      * 把原图渲染成「背景显示位图」：按当前模糊档位模糊 + 加深遮罩。
      *
-     * <p>做法是「先降采样到 64px 宽 → 3 遍盒式模糊 → 加深」。降采样后再模糊等价于全屏大半径模糊，
-     * 但计算量只有原图的 1/30；放大由 {@link CenterCropDrawable} 的双线性过滤完成，
-     * 不会出现马赛克边。模糊强度只影响这一步，不改任何调用方。</p>
+     * <p>模糊开启时：先降采样到 64px 宽 → 3 遍盒式模糊 → 加深。降采样后再模糊等价于
+     * 全屏大半径模糊，计算量只有原图的 1/30；放大由 {@link CenterCropDrawable} 的双线性
+     * 过滤完成，不会出现马赛克边。</p>
+     *
+     * <p>2026-12-07 修「模糊关闭时背景分辨率很低」：原来**无论是否模糊**都先缩到 64px，
+     * 关闭模糊就是 64px 拉伸铺满屏，非常糊。关闭模糊时改走高清路径——不降采样、不模糊，
+     * 只把最长边限制在 {@link #SHARP_MAX_EDGE} 以免超大图占内存。</p>
      *
      * @param raw 原始位图（**不会被 recycle**，改档位重算时还要用）
      */
@@ -193,14 +200,38 @@ public final class BackgroundUtil {
             return null;
         }
         int radius = blurRadiusFor(blurLevel);
+
+        // 关闭模糊：保留原图清晰度，只等比缩到屏幕级并加深。
+        if (radius <= 0) {
+            int w = raw.getWidth();
+            int h = raw.getHeight();
+            int maxEdge = Math.max(w, h);
+            Bitmap sharp = raw;
+            if (maxEdge > SHARP_MAX_EDGE) {
+                float scale = SHARP_MAX_EDGE / (float) maxEdge;
+                int nw = Math.max(1, Math.round(w * scale));
+                int nh = Math.max(1, Math.round(h * scale));
+                sharp = Bitmap.createScaledBitmap(raw, nw, nh, true);
+            }
+            Bitmap out = Bitmap.createBitmap(sharp.getWidth(), sharp.getHeight(),
+                    Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(out);
+            canvas.drawBitmap(sharp, 0, 0, null);
+            Paint scrim = new Paint();
+            scrim.setColor(Color.argb(SCRIM_ALPHA, 0, 0, 0));
+            canvas.drawRect(0, 0, out.getWidth(), out.getHeight(), scrim);
+            if (sharp != raw) {
+                sharp.recycle();
+            }
+            return out;
+        }
+
         int w = Math.max(48, raw.getWidth());
         int h = Math.max(48, raw.getHeight());
         int smallW = Math.max(24, Math.min(BLUR_SOURCE_WIDTH, w));
         int smallH = Math.max(24, Math.round((float) h * smallW / w));
         Bitmap small = Bitmap.createScaledBitmap(raw, smallW, smallH, true);
-        if (radius > 0) {
-            small = boxBlur(small, radius);
-        }
+        small = boxBlur(small, radius);
         Bitmap out = Bitmap.createBitmap(small.getWidth(), small.getHeight(), Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(out);
         canvas.drawBitmap(small, 0, 0, null);
