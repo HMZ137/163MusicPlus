@@ -87,11 +87,21 @@ public final class UpdateChecker {
         public boolean isLatest() {
             long remoteDate = dateCode(versionName);
             long localDate = dateCode(localVersionName);
-            if (remoteDate > 0 && localDate > 0) {
+            // 1) 两边都是日期码且日期不同 → 日期说了算（跨发布日比较）
+            if (remoteDate > 0 && localDate > 0 && remoteDate != localDate) {
                 return localDate >= remoteDate;
             }
-            if (versionCode > 0 && localVersionCode > 0) {
+            // 2) 日期相同（同一天发布的维护版，如 20261209 的 v48 → v49）或日期缺失
+            //    → 必须用 versionCode（构建序号）判定。2026-12-10 修「同一天的两个包
+            //    检测不到更新」：之前只比日期码，20261209 >= 20261209 恒为 true，
+            //    于是 v48 永远看不到 v49，而首页提示又走了另一套判定，两处打架。
+            //    日期码是 8 位（>100000），构建序号是 2~3 位，量纲不同的旧清单自动跳过。
+            if (versionCode > 0 && localVersionCode > 0
+                    && versionCode < 100000 && localVersionCode < 100000) {
                 return localVersionCode >= versionCode;
+            }
+            if (remoteDate > 0 && localDate > 0) {
+                return localDate >= remoteDate;
             }
             return true;
         }
