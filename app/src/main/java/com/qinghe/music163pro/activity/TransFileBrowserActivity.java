@@ -1,22 +1,22 @@
 package com.qinghe.music163pro.activity;
 
 import android.content.Intent;
+import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
+import android.util.TypedValue;
 import android.view.Gravity;
-import android.view.View;
-import android.view.ViewGroup;
-import android.widget.AdapterView;
-import android.widget.BaseAdapter;
-import android.widget.FrameLayout;
 import android.widget.LinearLayout;
-import android.widget.ListView;
+import android.widget.RelativeLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import androidx.core.content.FileProvider;
 
 import com.qinghe.music163pro.R;
 import com.qinghe.music163pro.util.LanTransferServer;
+import com.qinghe.music163pro.util.M3Ui;
+import com.qinghe.music163pro.util.ThemeManager;
 import com.qinghe.music163pro.util.UiKit;
 import com.qinghe.music163pro.util.WatchBackButton;
 import com.qinghe.music163pro.util.WatchConfirmDialog;
@@ -29,7 +29,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 局域网传歌 → 「浏览 TransFiles」（2026-11-28 需求）。
+ * 局域网传歌 → 「浏览 TransFiles」（2026-11-28 需求；2026-12-12 M3E 重做）。
  *
  * <p>发送端传过来的「非音乐文件」都落在 {@code /sdcard/TransFiles}（音乐进 Music），
  * 手表本身没有文件管理器，传完的 APK / 文档没法打开。这里给一个极简浏览器：</p>
@@ -38,16 +38,20 @@ import java.util.Locale;
  *   <li>点文件：按扩展名给 MIME，交给系统打开（APK 会直接拉起安装器）；</li>
  *   <li>长按文件：打开方式（选择器）/ 删除。</li>
  * </ul>
+ *
+ * <p><b>版式变化</b>：原来是 {@code ListView} + 每行一张自带宽描边的 {@code bg_card_tile}
+ * 卡片，一屏里全是等重色块，和 M3E 的「一张分组卡、卡内多行不画分割线」不是一个语言。
+ * 现在改成 {@link ScrollView} + 单张 {@link M3Ui#card}，行用 {@link M3Ui#clickableRow}
+ * （16sp 标题 / 12sp 副标题、透明涟漪），目录行右侧加箭头表示「还能往里走」。</p>
  */
 public class TransFileBrowserActivity extends BaseWatchActivity {
 
-    private final List<File> entries = new ArrayList<>();
-    private BaseAdapter adapter;
-    private ListView listView;
+    /** 当前目录的行容器（每次 load 重建，避免脏 View 残留）。 */
+    private LinearLayout listHost;
     private TextView tvPath;
-    private TextView tvEmpty;
     private File root;
     private File currentDir;
+    private final List<File> entries = new ArrayList<>();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -59,103 +63,55 @@ public class TransFileBrowserActivity extends BaseWatchActivity {
         }
         currentDir = root;
 
-        LinearLayout rootLayout = new LinearLayout(this);
-        rootLayout.setOrientation(LinearLayout.VERTICAL);
-        rootLayout.setBackgroundColor(getResources().getColor(R.color.bg_dark));
-        rootLayout.setPadding(dpToPx(8), dpToPx(6), dpToPx(8), dpToPx(8));
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(UiKit.COLOR_BG_SURFACE);
+        scroll.setFillViewport(true);
+
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(M3Ui.px(this, 12), 0, M3Ui.px(this, 12), M3Ui.px(this, 20));
+        scroll.addView(content);
+        setContentView(scroll);
+
+        RelativeLayout titleBar = new RelativeLayout(this);
+        titleBar.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        WatchBackButton.applyTitleBarInset(this, titleBar);
 
         TextView title = new TextView(this);
         title.setText("TransFiles");
-        title.setTextColor(com.qinghe.music163pro.util.ThemeManager.onSurface(this));
-        title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,
+        title.setTextColor(ThemeManager.onSurface(this));
+        title.setTextSize(TypedValue.COMPLEX_UNIT_PX,
                 getResources().getDimensionPixelSize(R.dimen.watch_title_text_size));
+        title.setTypeface(null, Typeface.BOLD);
         title.setGravity(Gravity.CENTER);
-        title.setPadding(0, dpToPx(4), 0, dpToPx(2));
-        rootLayout.addView(title, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        WatchBackButton.applyTitleBarInset(this, title);
+        title.setLayoutParams(new RelativeLayout.LayoutParams(
+                RelativeLayout.LayoutParams.MATCH_PARENT,
+                RelativeLayout.LayoutParams.WRAP_CONTENT));
+        titleBar.addView(title);
+        content.addView(titleBar);
+        WatchBackButton.alignTitleStart(this, title);
 
+        // 当前路径：长路径优先保留尾部（开头省略），因为「现在在哪一层」比「根在哪」有用
         tvPath = new TextView(this);
-        tvPath.setTextColor(com.qinghe.music163pro.util.ThemeManager.onSurfaceVariant(this));
-        tvPath.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 10);
+        tvPath.setTextColor(ThemeManager.onSurfaceVariant(this));
+        tvPath.setTextSize(TypedValue.COMPLEX_UNIT_PX, M3Ui.px(this, 12));
         tvPath.setSingleLine(true);
         tvPath.setEllipsize(android.text.TextUtils.TruncateAt.START);
-        tvPath.setPadding(dpToPx(6), 0, dpToPx(6), dpToPx(4));
-        rootLayout.addView(tvPath);
+        tvPath.setPadding(M3Ui.px(this, 4), M3Ui.px(this, 2), M3Ui.px(this, 4), M3Ui.px(this, 8));
+        content.addView(tvPath);
 
-        FrameLayout listWrap = new FrameLayout(this);
-        listWrap.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-
-        listView = new ListView(this);
-        listView.setDivider(null);
-        listView.setDividerHeight(0);
-        listView.setLayoutParams(new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        listWrap.addView(listView);
-
-        tvEmpty = new TextView(this);
-        tvEmpty.setTextColor(com.qinghe.music163pro.util.ThemeManager.onSurfaceVariant(this));
-        tvEmpty.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12);
-        tvEmpty.setGravity(Gravity.CENTER);
-        tvEmpty.setText("这里还没有文件\n用电脑浏览器传一个过来试试");
-        tvEmpty.setVisibility(View.GONE);
-        listWrap.addView(tvEmpty, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        rootLayout.addView(listWrap);
+        listHost = new LinearLayout(this);
+        listHost.setOrientation(LinearLayout.VERTICAL);
+        content.addView(listHost);
 
         TextView hint = new TextView(this);
         hint.setText("点按打开（APK 会直接安装），长按可选打开方式或删除");
-        hint.setTextColor(com.qinghe.music163pro.util.ThemeManager.onSurfaceVariant(this));
-        hint.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 10);
-        hint.setGravity(Gravity.CENTER);
-        hint.setPadding(0, dpToPx(4), 0, 0);
-        rootLayout.addView(hint);
-
-        setContentView(rootLayout);
-
-        adapter = new BaseAdapter() {
-            @Override
-            public int getCount() {
-                return entries.size();
-            }
-
-            @Override
-            public Object getItem(int position) {
-                return entries.get(position);
-            }
-
-            @Override
-            public long getItemId(int position) {
-                return position;
-            }
-
-            @Override
-            public View getView(int position, View convertView, ViewGroup parent) {
-                return buildRow(entries.get(position));
-            }
-        };
-        listView.setAdapter(adapter);
-        listView.setOnItemClickListener((parent, view, position, id) -> {
-            if (position < 0 || position >= entries.size()) {
-                return;
-            }
-            File f = entries.get(position);
-            if (f.isDirectory()) {
-                load(f);
-            } else {
-                openFile(f);
-            }
-        });
-        listView.setOnItemLongClickListener((parent, view, position, id) -> {
-            if (position < 0 || position >= entries.size()) {
-                return false;
-            }
-            File f = entries.get(position);
-            showFileMenu(f);
-            return true;
-        });
+        hint.setTextColor(ThemeManager.onSurfaceVariant(this));
+        hint.setTextSize(TypedValue.COMPLEX_UNIT_PX, M3Ui.px(this, 12));
+        hint.setLineSpacing(M3Ui.px(this, 2), 1f);
+        hint.setPadding(M3Ui.px(this, 4), M3Ui.px(this, 10), M3Ui.px(this, 4), 0);
+        content.addView(hint);
 
         // 返回键：目录里先往上级退，退到根目录再交给系统（退出本页）
         addBackInterceptor(() -> {
@@ -178,7 +134,7 @@ public class TransFileBrowserActivity extends BaseWatchActivity {
         load(currentDir == null ? root : currentDir);
     }
 
-    /** 读目录并刷新列表。 */
+    /** 读目录并重建列表（一张卡，卡内多行，不画分割线）。 */
     private void load(File dir) {
         if (dir == null || !dir.isDirectory()) {
             dir = root;
@@ -201,9 +157,20 @@ public class TransFileBrowserActivity extends BaseWatchActivity {
             }
         }
         tvPath.setText(relativePath(dir));
-        tvEmpty.setVisibility(entries.isEmpty() ? View.VISIBLE : View.GONE);
-        listView.setVisibility(entries.isEmpty() ? View.GONE : View.VISIBLE);
-        adapter.notifyDataSetChanged();
+
+        listHost.removeAllViews();
+        LinearLayout card = M3Ui.card(this);
+        if (entries.isEmpty()) {
+            card.setPadding(M3Ui.px(this, 12), M3Ui.px(this, 14),
+                    M3Ui.px(this, 12), M3Ui.px(this, 14));
+            TextView empty = M3Ui.body(card, "这里还没有文件。\n用电脑浏览器传一个过来试试。");
+            empty.setGravity(Gravity.CENTER);
+        } else {
+            for (File f : entries) {
+                card.addView(fileRow(f));
+            }
+        }
+        listHost.addView(card);
     }
 
     private String relativePath(File dir) {
@@ -217,38 +184,36 @@ public class TransFileBrowserActivity extends BaseWatchActivity {
         return "TransFiles" + (rel.isEmpty() ? "" : rel);
     }
 
-    private View buildRow(File f) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.VERTICAL);
-        // bg_card_tile 是 InsetDrawable：必须先设背景再补 padding（否则 padding 被
-        // drawable 的 inset 6dp/3dp 覆盖）
-        row.setBackgroundResource(R.drawable.bg_card_tile);
-        row.setPadding(dpToPx(12), dpToPx(8), dpToPx(12), dpToPx(8));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dpToPx(4);
-        row.setLayoutParams(lp);
-
-        TextView name = new TextView(this);
-        name.setText(f.getName());
-        name.setTextColor(com.qinghe.music163pro.util.ThemeManager.onSurface(this));
-        name.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13);
-        name.setSingleLine(true);
-        name.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
-        row.addView(name);
-
-        TextView sub = new TextView(this);
-        sub.setTextColor(com.qinghe.music163pro.util.ThemeManager.onSurfaceVariant(this));
-        sub.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 10);
-        sub.setSingleLine(true);
-        row.addView(sub);
+    /** 一行文件：名称 + （大小 · 类型）+（目录显示箭头）。 */
+    private LinearLayout fileRow(final File f) {
+        String sub;
         if (f.isDirectory()) {
-            sub.setText("文件夹");
+            sub = "文件夹 · 点按进入";
         } else {
             String ext = extensionOf(f.getName());
-            sub.setText(formatSize(f.length()) + (ext.isEmpty() ? "" : " · " + ext.toUpperCase(Locale.ROOT))
-                    + (isApk(f.getName()) ? " · 点按安装" : ""));
+            sub = formatSize(f.length())
+                    + (ext.isEmpty() ? "" : " · " + ext.toUpperCase(Locale.ROOT))
+                    + (isApk(f.getName()) ? " · 点按安装" : "");
         }
+        LinearLayout row = M3Ui.clickableRow(this, f.getName(), sub);
+        if (f.isDirectory()) {
+            TextView arrow = new TextView(this);
+            arrow.setText("\u203A");
+            arrow.setTextColor(ThemeManager.onSurfaceVariant(this));
+            arrow.setTextSize(TypedValue.COMPLEX_UNIT_PX, M3Ui.px(this, 16));
+            row.addView(arrow);
+        }
+        row.setOnClickListener(v -> {
+            if (f.isDirectory()) {
+                load(f);
+            } else {
+                openFile(f);
+            }
+        });
+        row.setOnLongClickListener(v -> {
+            showFileMenu(f);
+            return true;
+        });
         return row;
     }
 

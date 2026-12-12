@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  卡片内可点行的涟漪底（2026-12-11，M3E 音乐信息页）。
+
+  与 bg_row_ripple 的区别：这里**不铺实底**，只留 mask —— 行位于分组卡片
+  （surfaceContainerHigh）内部，底色要透出卡片色，否则每行都自带一条深色条，
+  正是原来「信息杂乱」的观感来源。
+-->
+<ripple xmlns:android="http://schemas.android.com/apk/res/android"
+    android:color="#22FFFFFF">
+    <item android:id="@android:id/mask">
+        <shape android:shape="rectangle">
+            <solid android:color="#FFFFFFFF" />
+            <corners android:radius="14dp" />
+        </shape>
+    </item>
+</ripple>

@@ -557,7 +557,7 @@ public final class UiKit {
 
     /** 设置项：页面主题色晕染开关（2026-12-07）。 */
     public static final String PREF_THEME_GLOW = "ui_theme_glow";
-    /** 设置项：列表顶部渐隐开关（2026-12-07）。 */
+    /** 设置项：列表顶部渐隐开关（2026-12-07）。2026-12-12 起功能下线，不再读取。 */
     public static final String PREF_LIST_FADE = "ui_list_fade";
 
     /** 读取上述两个界面效果的开关（默认关闭，由用户在设置里主动开启）。 */

@@ -61,7 +61,6 @@
         <activity android:name=".activity.PlayLinkActivity" android:exported="false" />
         <activity android:name=".activity.LetterPickerActivity" android:exported="false" />
         <activity android:name=".activity.PlaybackStatsActivity" android:exported="false" />
-        <activity android:name=".activity.SettingsActivity" android:exported="false" />
         <activity android:name=".activity.LanguageLearningActivity" android:exported="false" />
         <activity android:name=".activity.ArtistDetailActivity" android:exported="false" />
         <activity android:name=".activity.SimilarActivity" android:exported="false" />

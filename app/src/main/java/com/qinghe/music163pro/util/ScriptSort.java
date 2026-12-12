@@ -30,6 +30,24 @@ public final class ScriptSort {
     public static final int SCRIPT_CYRILLIC = 3;
     public static final int SCRIPT_OTHER = 4;
 
+    /**
+     * 假名 / 西里尔是否转写（「设置 → 字母跳转 → 转写假名与西里尔字母」，默认开）。
+     *
+     * <p>关掉后：分组口径把这两种文字丢进 {@code #}，排序也改成按文字分段
+     * （拉丁 → 汉字 → 假名 → 西里尔 → 其它），这样 {@code #} 段在表尾连续，
+     * 字母跳转的起始下标才成立。见 {@link LetterJumpPrefs}。</p>
+     */
+    private static volatile boolean TRANSLIT_SCRIPTS = true;
+
+    /** 由 {@link LetterJumpPrefs#init} / 开关回调写入的静态快照。 */
+    public static void setTranslitScripts(boolean on) {
+        TRANSLIT_SCRIPTS = on;
+    }
+
+    public static boolean isTranslitScripts() {
+        return TRANSLIT_SCRIPTS;
+    }
+
     private static final Collator LATIN = Collator.getInstance(Locale.ENGLISH);
     /** 汉字段：CLDR zh 的排序规则就是拼音序，声调是次级差别，默认 strength 下会参与比较。 */
     private static final Collator HAN = Collator.getInstance(Locale.CHINA);
@@ -179,6 +197,10 @@ public final class ScriptSort {
         public int compare(String left, String right) {
             String l = left == null ? "" : left;
             String r = right == null ? "" : right;
+            // 关掉「转写假名与西里尔」后，改成按文字分段排（见 compareSegmented 注释）
+            if (!TRANSLIT_SCRIPTS) {
+                return compareSegmented(l, r);
+            }
             int ls = scriptOf(l);
             int rs = scriptOf(r);
             // 数字 / 符号开头的曲目：归到 # 段，**排在所有文字之后**（用户规则）
@@ -219,6 +241,45 @@ public final class ScriptSort {
             return RAW.compare(l, r);
         }
     };
+
+    /**
+     * 「不转写」口径下的排序：**按文字分段，段内各用自己的字母表**。
+     *
+     * <p>段顺序就是常量顺序：拉丁(0) → 汉字(1) → 假名(2) → 西里尔(3) → 其它(4)。
+     * 这样 {@code #} 组（假名 + 西里尔 + 数字/符号开头）在表尾连续，
+     * {@link LetterGroups} 按「连续段」算出来的起始下标才有效。</p>
+     */
+    private static int compareSegmented(String l, String r) {
+        int ls = scriptOf(l);
+        int rs = scriptOf(r);
+        if (ls != rs) {
+            return Integer.compare(ls, rs);
+        }
+        switch (ls) {
+            case SCRIPT_LATIN: {
+                int by = LATIN.compare(takeLetters(l, SCRIPT_LATIN, 2), takeLetters(r, SCRIPT_LATIN, 2));
+                return by != 0 ? by : RAW.compare(l, r);
+            }
+            case SCRIPT_HAN: {
+                int by = LATIN.compare(hanPinyinKey(l), hanPinyinKey(r));
+                if (by != 0) {
+                    return by;
+                }
+                int byTone = digits(toneKey(l)).compareTo(digits(toneKey(r)));
+                return byTone != 0 ? byTone : RAW.compare(l, r);
+            }
+            case SCRIPT_KANA: {
+                int by = LATIN.compare(kanaRomajiKey(l), kanaRomajiKey(r));
+                return by != 0 ? by : RAW.compare(l, r);
+            }
+            case SCRIPT_CYRILLIC: {
+                int by = LATIN.compare(cyrillicToLatinKey(l), cyrillicToLatinKey(r));
+                return by != 0 ? by : RAW.compare(l, r);
+            }
+            default:
+                return RAW.compare(l, r);
+        }
+    }
 
     /** 排序用的字母串。 */
     public static String sortKeyOf(String text) {
@@ -375,10 +436,11 @@ public final class ScriptSort {
                 return PinyinUtils.labelOf(PinyinUtils.initialOfWord(text));
             case SCRIPT_KANA:
                 // 假名：罗马字的首字母（か→K、は→H），读音相近就归入同一个拉丁字母
-                return firstLatinInitialOf(text);
+                // 关掉「转写假名与西里尔字母」后不再折算，直接落 # 组
+                return TRANSLIT_SCRIPTS ? firstLatinInitialOf(text) : "#";
             case SCRIPT_CYRILLIC:
                 // 西里尔：音近的拉丁字母（Б→B、Г→G、Ж→Z、Ц/Ч→C、Ш/Щ→S、Я→Y）
-                return firstLatinInitialOf(text);
+                return TRANSLIT_SCRIPTS ? firstLatinInitialOf(text) : "#";
             default:
                 return "#";
         }

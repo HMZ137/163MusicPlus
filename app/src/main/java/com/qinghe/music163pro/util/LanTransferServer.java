@@ -1091,6 +1091,16 @@ public final class LanTransferServer {
         }
         int cpuPercent = readCpuPercent();
 
+        // 2026-12-12：网页「系统监控」把网络项换成「今日播放净时长」。
+        // 取 PlaybackStats 的按天累计（暂停不计时，精确到秒），没有就报 0。
+        long todayPlayMs = 0;
+        try {
+            if (appContext != null) {
+                todayPlayMs = com.qinghe.music163pro.util.PlaybackStats.getTodayPlayMs(appContext);
+            }
+        } catch (Throwable ignored) {
+        }
+
         return "{"
                 + "\"playing\":" + playing + ","
                 + "\"song\":\"" + jsonEscape(songName) + "\","
@@ -1113,6 +1123,7 @@ public final class LanTransferServer {
                 + "\"memTotalMb\":" + memTotalMb + ","
                 + "\"memMaxMb\":" + memMaxMb + ","
                 + "\"cpuPercent\":" + cpuPercent + ","
+                + "\"todayPlayMs\":" + todayPlayMs + ","
                 // 2026-11-28：网页监控的「更新于」靠这个时间戳，没有它就只能显示静态文案
                 + "\"ts\":" + System.currentTimeMillis()
                 + "}";

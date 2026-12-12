@@ -556,9 +556,9 @@ body{padding:0;align-items:stretch}
       <div class="sub" id="monBatSub">—</div>
     </div>
     <div class="tile">
-      <div class="k">网络</div>
-      <div class="v" id="monNet">—</div>
-      <div class="sub" id="monNetSub">—</div>
+      <div class="k">今日播放</div>
+      <div class="v" id="monToday">0:00</div>
+      <div class="sub" id="monTodaySub">净时长 · 暂停不计</div>
     </div>
     <div class="tile">
       <div class="k">内存</div>
@@ -615,7 +615,7 @@ const ui = {
   monState: $('monState'), monStateSub: $('monStateSub'),
   monVol: $('monVol'), monVolBar: $('monVolBar'),
   monBat: $('monBat'), monBatSub: $('monBatSub'),
-  monNet: $('monNet'), monNetSub: $('monNetSub'),
+  monToday: $('monToday'), monTodaySub: $('monTodaySub'),
   monMem: $('monMem'), monMemSub: $('monMemSub'),
   monCpu: $('monCpu'), monCpuSub: $('monCpuSub'),
   monTimer: $('monTimer'), monTimerSub: $('monTimerSub'),
@@ -770,6 +770,16 @@ function clock(ms){
   if (!ms || ms < 0) ms = 0;
   const s = Math.floor(ms / 1000);
   return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+}
+/* 今日播放净时长：精确到秒。不足 1 小时给「分:秒」，超过 1 小时给「时:分:秒」。 */
+function hms(ms){
+  if (!ms || ms < 0 || !isFinite(ms)) ms = 0;
+  const total = Math.floor(ms / 1000);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const sec = total % 60;
+  const two = n => String(n).padStart(2, '0');
+  return h > 0 ? h + ':' + two(m) + ':' + two(sec) : m + ':' + two(sec);
 }
 function stem(name){ return name.replace(/\.[^.]+$/, ''); }
 function kind(name){
@@ -967,8 +977,11 @@ function applyStatus(d){
   ui.monBat.textContent = typeof d.battery === 'number' ? d.battery + '%' : '—';
   ui.monBatSub.textContent = d.charging ? '充电中' : (d.battery >= 0 ? '未充电' : '—');
 
-  ui.monNet.textContent = d.network || '—';
-  ui.monNetSub.textContent = d.networkDetail || '';
+  // 2026-12-12：网络项换成今日播放净时长（设备端按天累计，暂停不计时）
+  if (ui.monToday){
+    ui.monToday.textContent = hms(d.todayPlayMs);
+    ui.monTodaySub.textContent = d.playing ? '计时中 · 暂停不计' : '净时长 · 暂停不计';
+  }
 
   // 2026-11-21：内存 / CPU（设备端 /proc 采样）
   if (ui.monMem) {

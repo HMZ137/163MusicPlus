@@ -482,7 +482,8 @@ public class LocalPlaylistDetailActivity extends BaseWatchActivity {
                 "排序：按曲名",
                 "排序：按曲师",
                 "排序：按专辑",
-                "A-Z 跳转",
+                "按字母查找",
+                "随机播放",
         };
         // 统一菜单弹层：标题单行固定 + 列表独立滚动，长标题不再与列表重叠；当前排序项高亮
         com.qinghe.music163pro.util.WatchMenuDialog.show(this,
@@ -507,10 +508,22 @@ public class LocalPlaylistDetailActivity extends BaseWatchActivity {
                         case 5:
                             openLetterPicker();
                             break;
+                        case 6:
+                            playShuffled();
+                            break;
                         default:
                             break;
                     }
                 });
+    }
+
+    /** 随机播放本歌单（2026-12-12 统一口径：洗牌副本 + 切 RANDOM 模式）。 */
+    private void playShuffled() {
+        com.qinghe.music163pro.util.ShufflePlay.start(this, new ArrayList<>(songs));
+        // 播放队列换人了，列表里的「正在播放」高亮要跟着刷新
+        if (adapter != null) {
+            adapter.notifyDataSetChanged();
+        }
     }
 
     private void setSortMode(int mode) {

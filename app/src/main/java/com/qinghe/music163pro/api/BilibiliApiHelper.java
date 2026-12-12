@@ -262,8 +262,15 @@ public class BilibiliApiHelper {
             try {
                 // Subtitle URLs sometimes start with "//" without scheme
                 String fullUrl = subtitleUrl;
+                if (fullUrl == null) {
+                    mainHandler.post(() -> callback.onResult(""));
+                    return;
+                }
                 if (fullUrl.startsWith("//")) {
                     fullUrl = "https:" + fullUrl;
+                } else if (fullUrl.startsWith("http://")) {
+                    // Android 9+ 默认禁明文，B 站旧字幕链接是 http，统一抬成 https
+                    fullUrl = "https://" + fullUrl.substring("http://".length());
                 }
 
                 String response = httpGet(fullUrl, null);
@@ -271,9 +278,13 @@ public class BilibiliApiHelper {
                 JSONArray body = json.optJSONArray("body");
 
                 if (body == null || body.length() == 0) {
+                    Log.w(TAG, "getSubtitle body 为空 url=" + fullUrl
+                            + " resp=" + (response.length() > 200
+                            ? response.substring(0, 200) : response));
                     mainHandler.post(() -> callback.onResult(""));
                     return;
                 }
+                Log.i(TAG, "getSubtitle body=" + body.length() + " url=" + fullUrl);
 
                 StringBuilder lrc = new StringBuilder();
                 for (int i = 0; i < body.length(); i++) {
@@ -445,9 +456,15 @@ public class BilibiliApiHelper {
                         }
                     }
                 }
+                // 2026-12-12：把「为什么没字幕」也打出来。need_login_subtitle=true 表示
+                // 该视频有字幕但要求登录，未登录时 subtitles 恒为空 —— 这是最常误判成「没字幕」的坑。
                 Log.i(TAG, "getSubtitleList bvid=" + bvid + " cid=" + cid
                         + " count=" + subtitles.size()
-                        + " dataKeys=" + (data == null ? "null" : data.names()));
+                        + " needLoginSub=" + (data == null ? "?" : data.optBoolean("need_login_subtitle"))
+                        + " loggedIn=" + (cookie != null && cookie.contains("SESSDATA")));
+                if (subtitles.isEmpty() && data != null) {
+                    Log.i(TAG, "getSubtitleList raw subtitle=" + (subtitle == null ? "null" : subtitle.toString()));
+                }
 
                 mainHandler.post(() -> callback.onResult(subtitles));
             } catch (Exception e) {
@@ -534,6 +551,11 @@ public class BilibiliApiHelper {
                 }
                 String newSeid = data.optString("seid", "");
                 if (!newSeid.isEmpty()) {
+                    // 2026-12-12：给缓存加个上限 —— 这是静态 Map，以前搜索过的关键词只增不减，
+                    // 长会话里会一直挂着。超过 40 个就整体清空（重建代价只是再搜一次）。
+                    if (SEID_CACHE.size() >= 40) {
+                        SEID_CACHE.clear();
+                    }
                     SEID_CACHE.put(kw, newSeid);
                 }
                 List<BilibiliSearchVideo> videos = new ArrayList<>();

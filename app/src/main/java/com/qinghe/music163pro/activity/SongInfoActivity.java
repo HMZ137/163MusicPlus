@@ -11,18 +11,20 @@ import android.view.View;
 import android.view.WindowManager;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.RelativeLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
-
 
 import com.qinghe.music163pro.R;
 import com.qinghe.music163pro.api.MusicApiHelper;
 import com.qinghe.music163pro.model.Song;
 import com.qinghe.music163pro.player.MusicPlayerManager;
+import com.qinghe.music163pro.util.M3Ui;
 import com.qinghe.music163pro.util.MusicLog;
 import com.qinghe.music163pro.util.NetworkImageLoader;
+import com.qinghe.music163pro.util.ThemeManager;
 import com.qinghe.music163pro.util.UiKit;
+import com.qinghe.music163pro.util.WatchBackButton;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -35,25 +37,26 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Shows comprehensive song information from multiple API sources:
- * 1. /api/v3/song/detail - Song metadata (duration, album, artists, etc.)
- * 2. /api/song/play/about/block/page - Song wiki / encyclopedia
- * 3. /api/artist/introduction - Artist biography
+ * 音乐信息页（2026-12-11 按 M3E 重做版式）。
  *
- * Adapted for watch screen (320x360 DPI).
+ * <p>数据来源不变（v3/song/detail、song/play/about/block/page、artist/introduction），
+ * 变的是<b>组织方式</b>：原来是一长串 label:value 文本 + 彩色小节标题 + 分割线 + 缩进假标题，
+ * 信息一多就分不清主次。现在按 M3E 分成三层：</p>
+ * <ol>
+ *   <li><b>Hero</b>：封面 / 歌曲名 / 歌手·专辑 / 胶囊标签（时长、最高音质、收费类型）；</li>
+ *   <li><b>分组卡片</b>：歌曲、音质、探索、技术信息，每组一张 surfaceContainerHigh 卡片，
+ *       组内只靠「标签 12sp variant ↔ 值 14sp 主体色」的层级区分，不画分割线；</li>
+ *   <li><b>百科内容</b>：歌手简介、歌曲百科各块，条目用「封面 + 标题 / 副标题」的行，
+ *       正好替换原来的「•」「▶」纯文本堆叠。</li>
+ * </ol>
+ *
+ * <p>技术性字段（歌曲 ID / 专辑 ID / 歌手 ID）收进最底部一张「技术信息」卡，
+ * 不再和歌曲信息混在一起 —— 这是本页「杂乱」的主因。</p>
  */
 public class SongInfoActivity extends BaseWatchActivity {
 
     private static final String TAG = "SongInfoActivity";
     private static final String PREFS_NAME = "music163_settings";
-
-    private static final int COLOR_BG = 0xFF121212;
-    private static final int COLOR_TEXT_PRIMARY = 0xFFFFFFFF;
-    private static final int COLOR_TEXT_SECONDARY = 0x80FFFFFF;
-    private static final int COLOR_TEXT_DESC = 0xB3FFFFFF;
-    // P1-10：强调色统一走 UiKit.COLOR_ACCENT（随主题刷新），不再本地定义
-    private static final int COLOR_DIVIDER = 0xFF1E1E1E;
-    private static final int COLOR_CARD_BG = com.qinghe.music163pro.util.UiKit.COLOR_SURFACE_HIGH;
 
     private long songId;
     private String songName;
@@ -62,18 +65,26 @@ public class SongInfoActivity extends BaseWatchActivity {
     private String cookie;
 
     private LinearLayout contentLayout;
-    private TextView tvLoading;
+    private TextView tvStatus;
+
     private String currentBlockCode = "";
-    // Collected similar songs from the current block for playlist filling
+    /** 当前块收集到的歌曲（相似/推荐），点击播放时用整块作队列。 */
     private final List<Song> currentBlockSongs = new ArrayList<>();
-    /** 「查看歌手主页」入口是否已添加（失败分支会先加一次，避免重复）。 */
-    private boolean artistEntryAdded = false;
-    /** 「查看歌手主页 / 相似歌曲」入口行是否已添加。 */
-    private boolean songNavAdded = false;
+
+    private boolean exploreAdded;
+    private boolean artistSectionAdded;
+    /** Hero 里要突出显示的那枚胶囊（当前是「最高音质」）。 */
+    private String bestQuality = "";
+
+    private int onSurface;
+    private int onSurfaceVariant;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        onSurface = ThemeManager.onSurface(this);
+        onSurfaceVariant = ThemeManager.onSurfaceVariant(this);
 
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         if (prefs.getBoolean("keep_screen_on", false)) {
@@ -92,250 +103,426 @@ public class SongInfoActivity extends BaseWatchActivity {
         fetchSongDetail();
     }
 
+    // ==================== 骨架 ====================
+
     private void buildUi() {
-        ScrollView scrollView = new ScrollView(this);
-        scrollView.setBackgroundColor(COLOR_BG);
-        scrollView.setFillViewport(true);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(UiKit.COLOR_BG_SURFACE);
+        scroll.setFillViewport(true);
 
         contentLayout = new LinearLayout(this);
         contentLayout.setOrientation(LinearLayout.VERTICAL);
-        contentLayout.setPadding(px(10), px(8), px(10), px(16));
-        scrollView.addView(contentLayout);
+        contentLayout.setPadding(M3Ui.px(this, 12), 0, M3Ui.px(this, 12), M3Ui.px(this, 24));
+        scroll.addView(contentLayout);
+        setContentView(scroll);
 
-        // Title
-        View theTitle = makeText("音乐信息", COLOR_TEXT_PRIMARY, px(18), true, Gravity.CENTER);
-        contentLayout.addView(theTitle);
-        com.qinghe.music163pro.util.WatchBackButton.applyTitleBarInset(this, theTitle);
-        contentLayout.addView(makeSpacer(px(8)));
+        RelativeLayout titleBar = new RelativeLayout(this);
+        titleBar.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        WatchBackButton.applyTitleBarInset(this, titleBar);
 
-        // Loading indicator
-        tvLoading = makeText("加载中...", COLOR_TEXT_SECONDARY, px(14), false, Gravity.CENTER);
-        contentLayout.addView(tvLoading);
+        TextView title = new TextView(this);
+        title.setText("音乐信息");
+        title.setTextColor(onSurface);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_PX,
+                getResources().getDimensionPixelSize(R.dimen.watch_title_text_size));
+        title.setTypeface(null, Typeface.BOLD);
+        title.setGravity(Gravity.CENTER);
+        RelativeLayout.LayoutParams titleLp = new RelativeLayout.LayoutParams(
+                RelativeLayout.LayoutParams.MATCH_PARENT,
+                RelativeLayout.LayoutParams.WRAP_CONTENT);
+        titleLp.addRule(RelativeLayout.CENTER_VERTICAL);
+        title.setLayoutParams(titleLp);
+        titleBar.addView(title);
+        contentLayout.addView(titleBar);
+        // 浮动返回按钮比标题行更高，留一点空隙免得压住封面左上角
+        View gap = new View(this);
+        gap.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, M3Ui.px(this, 10)));
+        contentLayout.addView(gap);
 
-        setContentView(scrollView);
+        tvStatus = new TextView(this);
+        tvStatus.setText("加载中…");
+        tvStatus.setTextColor(onSurfaceVariant);
+        tvStatus.setTextSize(TypedValue.COMPLEX_UNIT_PX, M3Ui.px(this, 13));
+        tvStatus.setGravity(Gravity.CENTER);
+        tvStatus.setPadding(0, M3Ui.px(this, 16), 0, M3Ui.px(this, 8));
+        contentLayout.addView(tvStatus);
     }
 
-    // ─── Step 1: Fetch song detail from /api/v3/song/detail ───────────
+    // ==================== Step 1：歌曲详情 ====================
 
     private void fetchSongDetail() {
         MusicApiHelper.getSongDetail(songId, cookie, new MusicApiHelper.SongDetailCallback() {
             @Override
             public void onResult(JSONObject songDetail) {
-                contentLayout.removeView(tvLoading);
-                displaySongDetail(songDetail);
-                addSongNavEntries();
-                // After detail, fetch artist desc (then wiki)
+                hideStatus();
+                renderSong(songDetail);
                 fetchArtistDesc();
             }
 
             @Override
             public void onError(String message) {
                 MusicLog.e(TAG, "获取歌曲详情失败: " + message);
-                // Still show basic info and continue
-                contentLayout.removeView(tvLoading);
-                displayBasicInfo();
-                addSongNavEntries();
+                hideStatus();
+                renderBasic();
                 fetchArtistDesc();
             }
         });
     }
 
-    private void displayBasicInfo() {
-        addSectionHeader(R.drawable.ic_info, "基本信息");
-        if (songName != null && !songName.isEmpty()) {
-            addInfoRow("歌曲名", songName);
+    private void hideStatus() {
+        if (tvStatus != null) {
+            tvStatus.setVisibility(View.GONE);
         }
-        if (artistName != null && !artistName.isEmpty()) {
-            addInfoRow("歌手", artistName);
-            if (artistId > 0) {
-                addArtistEntry();
-            }
-        }
-        addInfoRow("歌曲ID", String.valueOf(songId));
     }
 
-    private void displaySongDetail(JSONObject song) {
-        addSectionHeader(R.drawable.ic_music_note, "歌曲详情");
+    /** 详情拿不到时的兜底：只有传进来的歌名/歌手。 */
+    private void renderBasic() {
+        List<String> chips = new ArrayList<>();
+        chips.add(String.valueOf(songId));
+        addHero(songName == null ? "未知歌曲" : songName,
+                artistName == null ? "" : artistName, null, null, chips);
 
-        // Song name
-        String name = song.optString("name", "");
-        if (!name.isEmpty()) {
-            contentLayout.addView(makeText(name, COLOR_TEXT_PRIMARY, px(17), true, Gravity.START));
-            contentLayout.addView(makeSpacer(px(4)));
-        }
+        LinearLayout tech = M3Ui.card(this);
+        M3Ui.keyValue(tech, "歌曲 ID", String.valueOf(songId));
+        addSection("技术信息", tech);
 
-        // Album cover (al.picUrl) - shown below title, 300x300
+        addExploreCard();
+    }
+
+    private void renderSong(JSONObject song) {
         JSONObject al = song.optJSONObject("al");
-        if (al != null) {
-            String picUrl = al.optString("picUrl", "");
-            if (!picUrl.isEmpty()) {
-                int coverSize = px(300);
-                ImageView coverView = new ImageView(this);
-                coverView.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                GradientDrawable coverBg = new GradientDrawable();
-                coverBg.setColor(COLOR_CARD_BG);
-                coverBg.setCornerRadius(UiKit.cardRadiusPx(this));
-                coverView.setBackground(coverBg);
-                LinearLayout.LayoutParams coverParams = new LinearLayout.LayoutParams(coverSize, coverSize);
-                coverParams.gravity = Gravity.CENTER_HORIZONTAL;
-                coverParams.setMargins(0, px(4), 0, px(8));
-                coverView.setLayoutParams(coverParams);
-                NetworkImageLoader.load(coverView, picUrl);
-                contentLayout.addView(coverView);
-            }
-        }
 
-        // Song aliases (别名/副标题)
-        JSONArray alia = song.optJSONArray("alia");
-        if (alia != null && alia.length() > 0) {
-            StringBuilder aliases = new StringBuilder();
-            for (int i = 0; i < alia.length(); i++) {
-                if (aliases.length() > 0) aliases.append(" / ");
-                aliases.append(alia.optString(i, ""));
-            }
-            if (aliases.length() > 0) {
-                addInfoRow("别名", aliases.toString());
-            }
-        }
+        String name = song.optString("name", songName == null ? "" : songName);
+        String albumName = al == null ? "" : al.optString("name", "");
+        String coverUrl = al == null ? "" : al.optString("picUrl", "");
 
-        // Song ID
-        addInfoRow("歌曲ID", String.valueOf(song.optLong("id", songId)));
-
-        // Artists (all)
+        // 歌手（全部）
+        StringBuilder artistStr = new StringBuilder();
         JSONArray ar = song.optJSONArray("ar");
-        if (ar != null && ar.length() > 0) {
-            StringBuilder artistStr = new StringBuilder();
+        if (ar != null) {
             for (int i = 0; i < ar.length(); i++) {
                 JSONObject a = ar.optJSONObject(i);
-                if (a == null) continue;
-                if (artistStr.length() > 0) artistStr.append(" / ");
+                if (a == null) {
+                    continue;
+                }
+                if (artistStr.length() > 0) {
+                    artistStr.append(" / ");
+                }
                 artistStr.append(a.optString("name", ""));
-                // Extract first artist ID
                 if (i == 0 && artistId <= 0) {
                     artistId = a.optLong("id", 0);
                 }
             }
-            addInfoRow("歌手", artistStr.toString());
+        }
+        if (artistStr.length() == 0 && artistName != null) {
+            artistStr.append(artistName);
         }
 
-        // Album info
-        if (al != null) {
-            String albumName = al.optString("name", "");
-            if (!albumName.isEmpty()) {
-                addInfoRow("专辑", albumName);
-            }
-            long albumId = al.optLong("id", 0);
-            if (albumId > 0) {
-                addInfoRow("专辑ID", String.valueOf(albumId));
-            }
-        }
-
-        // Duration
+        // 时长 / 收费 / 音质：进 Hero 的胶囊
         long dt = song.optLong("dt", 0);
+        String duration = "";
         if (dt > 0) {
             long totalSec = dt / 1000;
-            long min = totalSec / 60;
-            long sec = totalSec % 60;
-            addInfoRow("时长", String.format(Locale.getDefault(), "%d:%02d", min, sec));
+            duration = String.format(Locale.getDefault(), "%d:%02d", totalSec / 60, totalSec % 60);
         }
-
-        // Publish time
-        long publishTime = song.optLong("publishTime", 0);
-        if (publishTime > 0) {
-            SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd", Locale.getDefault());
-            addInfoRow("发布时间", sdf.format(new Date(publishTime)));
-        }
-
-        // MV ID
-        long mv = song.optLong("mv", 0);
-        if (mv > 0) {
-            addInfoRow("MV ID", String.valueOf(mv));
-        }
-
-        // Disc number & track number
-        int cd = song.optInt("cd", 0);
-        if (cd > 0) {
-            addInfoRow("碟片", "Disc " + cd);
-        }
-        int no = song.optInt("no", 0);
-        if (no > 0) {
-            addInfoRow("曲号", String.valueOf(no));
-        }
-
-        // Fee type (0=free, 1=VIP, 4=paid album, 8=low quality free)
-        int fee = song.optInt("fee", -1);
-        if (fee >= 0) {
-            String feeStr;
-            switch (fee) {
-                case 0: feeStr = "免费"; break;
-                case 1: feeStr = "VIP歌曲"; break;
-                case 4: feeStr = "购买专辑"; break;
-                case 8: feeStr = "免费(低音质)"; break;
-                default: feeStr = String.valueOf(fee); break;
-            }
-            addInfoRow("收费类型", feeStr);
-        }
-
-        // Popularity
-        double pop = song.optDouble("pop", 0);
-        if (pop > 0) {
-            addInfoRow("热度", String.valueOf(Math.round(pop)));
-        }
-
-        // Quality info
+        JSONObject hr = song.optJSONObject("hr");
+        JSONObject sq = song.optJSONObject("sq");
         JSONObject h = song.optJSONObject("h");
         JSONObject m = song.optJSONObject("m");
         JSONObject l = song.optJSONObject("l");
-        JSONObject sq = song.optJSONObject("sq");
-        JSONObject hr = song.optJSONObject("hr");
-        StringBuilder quality = new StringBuilder();
-        if (hr != null) quality.append("Hi-Res ");
-        if (sq != null) quality.append("无损 ");
-        if (h != null) quality.append("高品质 ");
-        if (m != null) quality.append("标准 ");
-        if (l != null) quality.append("低品质 ");
-        if (quality.length() > 0) {
-            addInfoRow("音质", quality.toString().trim());
+        String bestQuality = hr != null ? "Hi-Res" : sq != null ? "无损" : h != null ? "高品质"
+                : m != null ? "标准" : l != null ? "低品质" : "";
+        this.bestQuality = bestQuality;
+
+        List<String> chips = new ArrayList<>();
+        if (!duration.isEmpty()) {
+            chips.add(duration);
         }
-        // Show bitrate details
-        if (hr != null) addInfoRow("  Hi-Res", formatBitrate(hr));
-        if (sq != null) addInfoRow("  无损", formatBitrate(sq));
-        if (h != null) addInfoRow("  高品质", formatBitrate(h));
-        if (m != null) addInfoRow("  标准", formatBitrate(m));
-        if (l != null) addInfoRow("  低品质", formatBitrate(l));
+        if (!bestQuality.isEmpty()) {
+            chips.add(bestQuality);
+        }
+        String feeText = feeText(song.optInt("fee", -1));
+        if (!feeText.isEmpty()) {
+            chips.add(feeText);
+        }
+        addHero(name, artistStr.toString(), albumName, coverUrl, chips);
+
+        // ── 歌曲 ──
+        LinearLayout songCard = M3Ui.card(this);
+        JSONArray alia = song.optJSONArray("alia");
+        if (alia != null && alia.length() > 0) {
+            StringBuilder aliases = new StringBuilder();
+            for (int i = 0; i < alia.length(); i++) {
+                String one = alia.optString(i, "");
+                if (one == null || one.isEmpty()) {
+                    continue;
+                }
+                if (aliases.length() > 0) {
+                    aliases.append(" / ");
+                }
+                aliases.append(one);
+            }
+            M3Ui.keyValue(songCard, "别名", aliases.toString());
+        }
+        long publishTime = song.optLong("publishTime", 0);
+        if (publishTime > 0) {
+            SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd", Locale.getDefault());
+            M3Ui.keyValue(songCard, "发行", sdf.format(new Date(publishTime)));
+        }
+        int cd = song.optInt("cd", 0);
+        int no = song.optInt("no", 0);
+        if (cd > 1 || no > 1) {
+            String disc = "Disc " + Math.max(cd, 1) + " · No." + Math.max(no, 1);
+            M3Ui.keyValue(songCard, "碟 / 曲", disc);
+        }
+        double pop = song.optDouble("pop", 0);
+        if (pop > 0) {
+            M3Ui.keyValue(songCard, "热度", String.valueOf(Math.round(pop)));
+        }
+        long mv = song.optLong("mv", 0);
+        if (mv > 0) {
+            M3Ui.keyValue(songCard, "MV", "有（ID " + mv + "）");
+        }
+        addSection("歌曲", songCard);
+
+        // ── 音质 ──
+        LinearLayout qualityCard = M3Ui.card(this);
+        addQualityRow(qualityCard, "Hi-Res", hr);
+        addQualityRow(qualityCard, "无损", sq);
+        addQualityRow(qualityCard, "高品质", h);
+        addQualityRow(qualityCard, "标准", m);
+        addQualityRow(qualityCard, "低品质", l);
+        addSection("音质", qualityCard);
+
+        addExploreCard();
+
+        // ── 技术信息（原来和歌曲信息混在一起，是「杂乱」的主因）──
+        LinearLayout techCard = M3Ui.card(this);
+        M3Ui.keyValue(techCard, "歌曲 ID", String.valueOf(song.optLong("id", songId)));
+        if (al != null) {
+            long albumId = al.optLong("id", 0);
+            if (albumId > 0) {
+                M3Ui.keyValue(techCard, "专辑 ID", String.valueOf(albumId));
+            }
+        }
+        if (artistId > 0) {
+            M3Ui.keyValue(techCard, "歌手 ID", String.valueOf(artistId));
+        }
+        addSection("技术信息", techCard);
     }
 
-    private String formatBitrate(JSONObject quality) {
+    private String feeText(int fee) {
+        switch (fee) {
+            case 0:
+                return "免费";
+            case 1:
+                return "VIP";
+            case 4:
+                return "付费专辑";
+            case 8:
+                return "免费(低音质)";
+            default:
+                return "";
+        }
+    }
+
+    // ==================== Hero / 卡片构件 ====================
+
+    private void addHero(String name, String artist, String album, String coverUrl,
+                         List<String> chips) {
+        LinearLayout card = M3Ui.card(this);
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        card.setPadding(M3Ui.px(this, 12), M3Ui.px(this, 14),
+                M3Ui.px(this, 12), M3Ui.px(this, 14));
+
+        if (coverUrl != null && !coverUrl.isEmpty()) {
+            ImageView cover = new ImageView(this);
+            // 2026-12-11：封面按「改版前」的观感放大（原来 300 设计单位≈整屏宽），
+            // 这里用 258 留出卡片左右留白，视觉上仍是大幅封面。
+            int size = M3Ui.px(this, 258);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(ThemeManager.surfaceContainer(this));
+            bg.setCornerRadius(UiKit.cardRadiusPx(this));
+            cover.setBackground(bg);
+            cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(size, size);
+            lp.gravity = Gravity.CENTER_HORIZONTAL;
+            lp.bottomMargin = M3Ui.px(this, 10);
+            cover.setLayoutParams(lp);
+            NetworkImageLoader.load(cover, coverUrl);
+            card.addView(cover);
+        }
+
+        TextView tvName = new TextView(this);
+        tvName.setText(name == null ? "未知歌曲" : name);
+        tvName.setTextColor(onSurface);
+        tvName.setTextSize(TypedValue.COMPLEX_UNIT_PX, M3Ui.px(this, 18));
+        tvName.setTypeface(tvName.getTypeface(), Typeface.BOLD);
+        tvName.setGravity(Gravity.CENTER);
+        card.addView(tvName);
+
+        StringBuilder sub = new StringBuilder();
+        if (artist != null && !artist.isEmpty()) {
+            sub.append(artist);
+        }
+        if (album != null && !album.isEmpty()) {
+            if (sub.length() > 0) {
+                sub.append(" · ");
+            }
+            sub.append(album);
+        }
+        if (sub.length() > 0) {
+            TextView tvSub = new TextView(this);
+            tvSub.setText(sub.toString());
+            tvSub.setTextColor(onSurfaceVariant);
+            tvSub.setTextSize(TypedValue.COMPLEX_UNIT_PX, M3Ui.px(this, 13));
+            tvSub.setGravity(Gravity.CENTER);
+            tvSub.setPadding(M3Ui.px(this, 2), M3Ui.px(this, 4),
+                    M3Ui.px(this, 2), M3Ui.px(this, 2));
+            card.addView(tvSub);
+        }
+
+        if (chips != null && !chips.isEmpty()) {
+            LinearLayout row = M3Ui.chipRow(this, Gravity.CENTER_HORIZONTAL);
+            for (String chip : chips) {
+                // 只有音质那枚用主色（它是「这首歌能听到什么」的关键结论），其余中性
+                row.addView(M3Ui.chip(this, chip, chip.equals(bestQuality)));
+            }
+            card.addView(row);
+        }
+
+        contentLayout.addView(card);
+    }
+
+    /** 只有填了内容才把「组标题 + 卡片」放上去。 */
+    private void addSection(String label, LinearLayout card) {
+        if (card == null || card.getChildCount() == 0) {
+            return;
+        }
+        contentLayout.addView(M3Ui.sectionLabel(this, label));
+        contentLayout.addView(card);
+    }
+
+    private void addQualityRow(LinearLayout card, String label, JSONObject quality) {
+        if (quality == null) {
+            return;
+        }
         long br = quality.optLong("br", 0);
         long size = quality.optLong("size", 0);
-        StringBuilder sb = new StringBuilder();
-        if (br > 0) sb.append(br / 1000).append("kbps");
-        if (size > 0) {
-            if (sb.length() > 0) sb.append(" / ");
-            double mb = size / (1024.0 * 1024.0);
-            sb.append(String.format(Locale.getDefault(), "%.1fMB", mb));
+        StringBuilder value = new StringBuilder();
+        if (br > 0) {
+            value.append(br / 1000).append("kbps");
         }
-        return sb.toString();
+        if (size > 0) {
+            if (value.length() > 0) {
+                value.append(" · ");
+            }
+            value.append(String.format(Locale.getDefault(), "%.1fMB", size / (1024.0 * 1024.0)));
+        }
+        M3Ui.keyValue(card, label, value.length() > 0 ? value.toString() : "支持");
     }
 
-    // ─── Step 2: Fetch song wiki ──────────────────────────────────────
+    /** 「探索」卡：查看歌手主页 / 相似歌曲，两行可点。 */
+    private void addExploreCard() {
+        if (exploreAdded) {
+            return;
+        }
+        LinearLayout card = M3Ui.card(this);
+        card.setPadding(M3Ui.px(this, 6), M3Ui.px(this, 4),
+                M3Ui.px(this, 6), M3Ui.px(this, 4));
+        if (artistId > 0) {
+            LinearLayout row = M3Ui.clickableRow(this, "查看歌手主页", "百科、简介与热门歌曲");
+            row.setOnClickListener(v -> openArtistPage());
+            card.addView(row);
+        }
+        if (songId > 0) {
+            LinearLayout row = M3Ui.clickableRow(this, "相似歌曲", "按当前这首歌找同类");
+            row.setOnClickListener(v -> openSimilarSongs());
+            card.addView(row);
+        }
+        exploreAdded = true;
+        addSection("探索", card);
+    }
+
+    // ==================== Step 2：歌手百科 ====================
+
+    private void fetchArtistDesc() {
+        if (artistId <= 0) {
+            MusicLog.d(TAG, "无歌手ID，跳过歌手百科请求");
+            fetchSongWiki();
+            return;
+        }
+
+        LinearLayout card = M3Ui.card(this);
+        TextView loading = M3Ui.body(card, "加载歌手百科…");
+        addSection("歌手百科", card);
+        artistSectionAdded = true;
+
+        MusicLog.op(TAG, "请求歌手百科", "artistId=" + artistId);
+        MusicApiHelper.getArtistDesc(artistId, cookie, new MusicApiHelper.ArtistDescCallback() {
+            @Override
+            public void onResult(String briefDesc, JSONArray introduction) {
+                MusicLog.d(TAG, "歌手百科返回: briefDesc长度=" + (briefDesc != null ? briefDesc.length() : 0)
+                        + " introduction段数=" + (introduction != null ? introduction.length() : 0));
+                card.removeView(loading);
+                fillArtistDesc(card, briefDesc, introduction);
+                fetchSongWiki();
+            }
+
+            @Override
+            public void onError(String message) {
+                MusicLog.e(TAG, "歌手百科获取失败: " + message);
+                loading.setText("歌手百科加载失败");
+                fetchSongWiki();
+            }
+        });
+    }
+
+    private void fillArtistDesc(LinearLayout card, String briefDesc, JSONArray introduction) {
+        boolean any = false;
+        if (briefDesc != null && !briefDesc.isEmpty()) {
+            M3Ui.body(card, briefDesc);
+            any = true;
+        }
+        if (introduction != null && introduction.length() > 0) {
+            for (int i = 0; i < introduction.length(); i++) {
+                JSONObject section = introduction.optJSONObject(i);
+                if (section == null) {
+                    continue;
+                }
+                String ti = section.optString("ti", "");
+                String txt = section.optString("txt", "");
+                if (!ti.isEmpty()) {
+                    if (any) {
+                        card.addView(M3Ui.gap(this, 6));
+                    }
+                    M3Ui.cardTitle(card, ti);
+                }
+                if (!txt.isEmpty()) {
+                    M3Ui.body(card, txt);
+                }
+                any = true;
+            }
+        }
+        if (!any) {
+            M3Ui.body(card, "暂无歌手百科");
+        }
+    }
+
+    // ==================== Step 3：歌曲百科 ====================
 
     private void fetchSongWiki() {
-        final TextView tvWikiLoading = makeText("加载歌曲百科...", COLOR_TEXT_SECONDARY, px(13), false, Gravity.CENTER);
-        contentLayout.addView(makeSpacer(px(4)));
-        contentLayout.addView(tvWikiLoading);
-
         MusicApiHelper.getSongWikiSummary(songId, cookie, new MusicApiHelper.SongWikiCallback() {
             @Override
             public void onResult(JSONObject wikiJson) {
-                contentLayout.removeView(tvWikiLoading);
                 parseSongWiki(wikiJson);
             }
 
             @Override
             public void onError(String message) {
                 MusicLog.e(TAG, "歌曲百科加载失败: " + message);
-                tvWikiLoading.setText("歌曲百科加载失败");
             }
         });
     }
@@ -345,85 +532,108 @@ public class SongInfoActivity extends BaseWatchActivity {
             if (wikiJson.optInt("code") != 200) {
                 return;
             }
-
             JSONObject data = wikiJson.optJSONObject("data");
-            if (data == null) return;
-
+            if (data == null) {
+                return;
+            }
             JSONArray blocks = data.optJSONArray("blocks");
-            if (blocks == null || blocks.length() == 0) return;
-
-            // Clear accumulated songs before processing all blocks
+            if (blocks == null || blocks.length() == 0) {
+                return;
+            }
             currentBlockSongs.clear();
-
-            // Iterate through ALL blocks and display their content
             for (int i = 0; i < blocks.length(); i++) {
                 JSONObject block = blocks.optJSONObject(i);
-                if (block == null) continue;
-                displayBlock(block);
+                if (block != null) {
+                    renderWikiBlock(block);
+                }
             }
-
         } catch (Exception e) {
             MusicLog.e(TAG, "解析歌曲百科失败", e);
         }
     }
 
-    private void displayBlock(JSONObject block) {
-        // API returns "code" field (not "blockCode")
-        String blockCode = block.optString("code", "");
-        currentBlockCode = blockCode;
-        // Note: don't clear currentBlockSongs here - accumulate all similar songs
-        // so click handlers can reference the full list even after other blocks process
+    private void renderWikiBlock(JSONObject block) {
+        currentBlockCode = block.optString("code", "");
+        String title = blockTitle(currentBlockCode);
 
-        // Get a user-friendly title for the block
-        String blockTitle = getBlockTitle(blockCode);
-        contentLayout.addView(makeSpacer(px(6)));
-        contentLayout.addView(makeDivider());
-        contentLayout.addView(makeSpacer(px(6)));
-        addSectionHeader(getBlockIconRes(blockCode), blockTitle);
+        LinearLayout card = M3Ui.card(this);
 
-        // Show block-level UI element if present
         JSONObject blockUiElement = block.optJSONObject("uiElement");
         if (blockUiElement != null) {
-            displayUiElement(blockUiElement);
+            renderUiElement(card, blockUiElement);
         }
 
-        // Parse creatives
         JSONArray creatives = block.optJSONArray("creatives");
         if (creatives != null) {
             for (int c = 0; c < creatives.length(); c++) {
                 JSONObject creative = creatives.optJSONObject(c);
-                if (creative == null) continue;
-                displayCreative(creative);
+                if (creative == null) {
+                    continue;
+                }
+                String headline = creative.optString("headline", "");
+                String desc = creative.optString("desc", "");
+                if (!headline.isEmpty()) {
+                    M3Ui.cardTitle(card, headline);
+                }
+                if (!desc.isEmpty()) {
+                    M3Ui.body(card, desc);
+                }
+                JSONObject creativeUi = creative.optJSONObject("uiElement");
+                if (creativeUi != null) {
+                    renderUiElement(card, creativeUi);
+                }
+                JSONArray resources = creative.optJSONArray("resources");
+                if (resources != null) {
+                    for (int r = 0; r < resources.length(); r++) {
+                        JSONObject resource = resources.optJSONObject(r);
+                        if (resource != null) {
+                            renderResource(card, resource);
+                        }
+                    }
+                }
             }
         }
 
-        // Some blocks store data directly in extInfo (e.g. 回忆坐标, 歌单)
         JSONObject extInfo = block.optJSONObject("extInfo");
         if (extInfo != null && (creatives == null || creatives.length() == 0)) {
-            displayExtInfo(extInfo);
+            renderExtInfo(card, extInfo);
         }
+
+        addSection(title, card);
     }
 
-    private String getBlockTitle(String blockCode) {
-        if (blockCode == null || blockCode.isEmpty()) return "其他信息";
+    private String blockTitle(String blockCode) {
+        if (blockCode == null || blockCode.isEmpty()) {
+            return "其他信息";
+        }
         switch (blockCode) {
             case "SONG_PLAY_ABOUT_SONG_BASIC":
-            case "SONG_PLAY_ABOUT_SONG_BLOCK":      return "歌曲简介";
+            case "SONG_PLAY_ABOUT_SONG_BLOCK":
+            case "SONG_PLAY_ABOUT_SONG_WIKI":
+                return "歌曲简介";
             case "SONG_PLAY_ABOUT_SIMILAR_SONG":
-            case "SONG_PLAY_ABOUT_SIMILAR_SONG_BLOCK": return "相似歌曲";
+            case "SONG_PLAY_ABOUT_SIMILAR_SONG_BLOCK":
+                return "相似歌曲";
+            case "SONG_PLAY_ABOUT_REC_SONG":
+                return "推荐歌曲";
             case "SONG_PLAY_ABOUT_RELATED_PLAYLIST":
-            case "SONG_PLAY_ABOUT_PLAYLIST_BLOCK":  return "相关歌单";
+            case "SONG_PLAY_ABOUT_PLAYLIST_BLOCK":
+                return "相关歌单";
             case "SONG_PLAY_ABOUT_MUSIC_MEMORY":
-            case "SONG_PLAY_ABOUT_MEMORY_BLOCK":    return "回忆坐标";
-            case "SONG_PLAY_ABOUT_MUSIC_SONG_GRADE": return "歌曲评分";
+            case "SONG_PLAY_ABOUT_MEMORY_BLOCK":
+                return "回忆坐标";
+            case "SONG_PLAY_ABOUT_MUSIC_SONG_GRADE":
+                return "歌曲评分";
             case "SONG_PLAY_ABOUT_ARTIST":
-            case "SONG_PLAY_ABOUT_ARTIST_BLOCK":    return "相关歌手";
+            case "SONG_PLAY_ABOUT_ARTIST_BLOCK":
+                return "相关歌手";
             case "SONG_PLAY_ABOUT_ALBUM":
-            case "SONG_PLAY_ABOUT_ALBUM_BLOCK":     return "所属专辑";
-            case "SONG_PLAY_ABOUT_REC_SONG":        return "推荐歌曲";
-            case "SONG_PLAY_ABOUT_TOPIC":           return "相关话题";
-            case "SONG_PLAY_ABOUT_SONG_WIKI":       return "歌曲百科";
-            case "SONG_PLAY_ABOUT_RELATED_CREATION": return "相关创作";
+            case "SONG_PLAY_ABOUT_ALBUM_BLOCK":
+                return "所属专辑";
+            case "SONG_PLAY_ABOUT_TOPIC":
+                return "相关话题";
+            case "SONG_PLAY_ABOUT_RELATED_CREATION":
+                return "相关创作";
             default:
                 return blockCode.replace("SONG_PLAY_ABOUT_", "")
                         .replace("_BLOCK", "")
@@ -431,443 +641,285 @@ public class SongInfoActivity extends BaseWatchActivity {
         }
     }
 
-    private int getBlockIconRes(String blockCode) {
-        if (blockCode == null) return R.drawable.ic_info;
-        switch (blockCode) {
-            case "SONG_PLAY_ABOUT_SONG_BASIC":
-            case "SONG_PLAY_ABOUT_SONG_BLOCK":
-            case "SONG_PLAY_ABOUT_SONG_WIKI":       return R.drawable.ic_music_note;
-            case "SONG_PLAY_ABOUT_SIMILAR_SONG":
-            case "SONG_PLAY_ABOUT_SIMILAR_SONG_BLOCK":
-            case "SONG_PLAY_ABOUT_REC_SONG":        return R.drawable.ic_queue_music;
-            case "SONG_PLAY_ABOUT_RELATED_PLAYLIST":
-            case "SONG_PLAY_ABOUT_PLAYLIST_BLOCK":  return R.drawable.ic_bookmark;
-            case "SONG_PLAY_ABOUT_MUSIC_MEMORY":
-            case "SONG_PLAY_ABOUT_MEMORY_BLOCK":    return R.drawable.ic_pin;
-            case "SONG_PLAY_ABOUT_ARTIST":
-            case "SONG_PLAY_ABOUT_ARTIST_BLOCK":    return R.drawable.ic_mic;
-            case "SONG_PLAY_ABOUT_ALBUM":
-            case "SONG_PLAY_ABOUT_ALBUM_BLOCK":     return R.drawable.ic_album;
-            default:                                return R.drawable.ic_info;
-        }
-    }
-
-    private void displayCreative(JSONObject creative) {
-        String headline = creative.optString("headline", "");
-        String desc = creative.optString("desc", "");
-
-        if (!headline.isEmpty()) {
-            contentLayout.addView(makeText(headline, COLOR_TEXT_PRIMARY, px(15), true, Gravity.START));
-            contentLayout.addView(makeSpacer(px(2)));
-        }
-        if (!desc.isEmpty()) {
-            contentLayout.addView(makeText(desc, COLOR_TEXT_DESC, px(14), false, Gravity.START));
-            contentLayout.addView(makeSpacer(px(3)));
-        }
-
-        // Creative-level UI element
-        JSONObject uiElement = creative.optJSONObject("uiElement");
-        if (uiElement != null) {
-            displayUiElement(uiElement);
-        }
-
-        // Parse resources
-        JSONArray resources = creative.optJSONArray("resources");
-        if (resources != null) {
-            for (int r = 0; r < resources.length(); r++) {
-                JSONObject resource = resources.optJSONObject(r);
-                if (resource == null) continue;
-                displayResource(resource);
+    private void renderUiElement(LinearLayout card, JSONObject uiElement) {
+        JSONObject mainTitle = uiElement.optJSONObject("mainTitle");
+        if (mainTitle != null) {
+            String title = mainTitle.optString("title", "");
+            if (!title.isEmpty()) {
+                M3Ui.cardTitle(card, title);
             }
         }
+        JSONObject subTitle = uiElement.optJSONObject("subTitle");
+        if (subTitle != null) {
+            String title = subTitle.optString("title", "");
+            if (!title.isEmpty()) {
+                M3Ui.body(card, title);
+            }
+        }
+        JSONArray subTitles = uiElement.optJSONArray("subTitles");
+        if (subTitles != null) {
+            for (int i = 0; i < subTitles.length(); i++) {
+                JSONObject st = subTitles.optJSONObject(i);
+                if (st == null) {
+                    continue;
+                }
+                String title = st.optString("title", "");
+                if (!title.isEmpty()) {
+                    M3Ui.body(card, title);
+                }
+            }
+        }
+        String description = uiElement.optString("description", "");
+        if (!description.isEmpty()) {
+            M3Ui.body(card, description);
+        }
     }
 
-    /**
-     * Display extInfo data from a block (used by 回忆坐标, 歌单 etc.)
-     */
-    private void displayExtInfo(JSONObject extInfo) {
+    private void renderExtInfo(LinearLayout card, JSONObject extInfo) {
         try {
-            boolean isSongBlock = currentBlockCode.contains("SIMILAR_SONG")
-                    || currentBlockCode.contains("REC_SONG");
-            boolean isPlaylistBlock = currentBlockCode.contains("PLAYLIST");
-
-            // Some extInfo contains songs array
             JSONArray songs = extInfo.optJSONArray("songs");
             if (songs != null) {
-                // First pass: collect all songs for playlist
-                List<Song> blockSongList = new ArrayList<>();
                 for (int i = 0; i < songs.length(); i++) {
                     JSONObject song = songs.optJSONObject(i);
-                    if (song == null) continue;
+                    if (song == null) {
+                        continue;
+                    }
                     String sName = song.optString("name", "");
-                    // Try "ar" first (v3 format), then "artists" (v1 format)
                     JSONArray ar = song.optJSONArray("ar");
-                    if (ar == null) ar = song.optJSONArray("artists");
+                    if (ar == null) {
+                        ar = song.optJSONArray("artists");
+                    }
                     String sArtist = "";
                     if (ar != null && ar.length() > 0) {
-                        sArtist = ar.optJSONObject(0).optString("name", "");
+                        JSONObject a0 = ar.optJSONObject(0);
+                        if (a0 != null) {
+                            sArtist = a0.optString("name", "");
+                        }
                     }
                     long sId = song.optLong("id", 0);
-                    if (!sName.isEmpty() && sId > 0) {
-                        blockSongList.add(new Song(sId, sName, sArtist, ""));
+                    if (sName.isEmpty() || sId <= 0) {
+                        continue;
                     }
-                }
-                if (isSongBlock) {
-                    currentBlockSongs.addAll(blockSongList);
-                }
-                // Second pass: display
-                for (int i = 0; i < blockSongList.size(); i++) {
-                    Song s = blockSongList.get(i);
-                    String display = s.getArtist().isEmpty() ? s.getName() : s.getName() + " - " + s.getArtist();
-                    if (isSongBlock) {
-                        final int idx = currentBlockSongs.size() - blockSongList.size() + i;
-                        TextView tv = makeText("▶ " + display, com.qinghe.music163pro.util.UiKit.COLOR_ACCENT, px(14), false, Gravity.START);
-                        tv.setPadding(0, px(2), 0, px(2));
-                        tv.setOnClickListener(v -> playSimilarSongs(currentBlockSongs, idx));
-                        contentLayout.addView(tv);
-                    } else {
-                        contentLayout.addView(makeText("• " + display, COLOR_TEXT_DESC, px(14), false, Gravity.START));
-                    }
-                    contentLayout.addView(makeSpacer(px(2)));
+                    final Song s = new Song(sId, sName, sArtist, "");
+                    final List<Song> queue = new ArrayList<>();
+                    queue.add(s);
+                    LinearLayout row = M3Ui.clickableRow(this, sName, sArtist);
+                    row.setOnClickListener(v -> playList(queue, 0));
+                    card.addView(row);
                 }
                 return;
             }
 
-            // Some extInfo contains playlists array
             JSONArray playlists = extInfo.optJSONArray("playlists");
             if (playlists != null) {
                 for (int i = 0; i < playlists.length(); i++) {
                     JSONObject pl = playlists.optJSONObject(i);
-                    if (pl == null) continue;
-                    String plName = pl.optString("name", "");
-                    int playCount = pl.optInt("playCount", 0);
-                    if (!plName.isEmpty()) {
-                        String display = plName;
-                        if (playCount > 0) {
-                            display += "  ▶ " + formatCount(playCount);
-                        }
-                        if (isPlaylistBlock) {
-                            final long plId = pl.optLong("id", 0);
-                            final String fPlName = plName;
-                            final int fTrackCount = pl.optInt("trackCount", 0);
-                            TextView tv = makeText("" + display, com.qinghe.music163pro.util.UiKit.COLOR_ACCENT, px(14), false, Gravity.START);
-                            tv.setPadding(0, px(2), 0, px(2));
-                            if (plId > 0) {
-                                tv.setOnClickListener(v -> openPlaylistDetail(plId, fPlName, fTrackCount, ""));
-                            }
-                            contentLayout.addView(tv);
-                        } else {
-                            contentLayout.addView(makeText("• " + display, COLOR_TEXT_DESC, px(14), false, Gravity.START));
-                        }
-                        contentLayout.addView(makeSpacer(px(2)));
+                    if (pl == null) {
+                        continue;
                     }
+                    String plName = pl.optString("name", "");
+                    if (plName.isEmpty()) {
+                        continue;
+                    }
+                    int playCount = pl.optInt("playCount", 0);
+                    final long plId = pl.optLong("id", 0);
+                    final int trackCount = pl.optInt("trackCount", 0);
+                    LinearLayout row = M3Ui.clickableRow(this, plName,
+                            playCount > 0 ? formatCount(playCount) + " 次播放" : "");
+                    if (plId > 0) {
+                        row.setOnClickListener(v -> openPlaylistDetail(plId, plName, trackCount, ""));
+                    }
+                    card.addView(row);
                 }
                 return;
             }
 
-            // Some extInfo has direct text content (回忆坐标 etc.)
             String text = extInfo.optString("text", "");
             if (!text.isEmpty()) {
-                contentLayout.addView(makeText(text, COLOR_TEXT_DESC, px(14), false, Gravity.START));
+                M3Ui.body(card, text);
                 return;
             }
 
-            // Try to display any top-level string values
             Iterator<String> keys = extInfo.keys();
             while (keys.hasNext()) {
                 String key = keys.next();
                 Object val = extInfo.opt(key);
-                if (val == null) continue;
+                if (val == null) {
+                    continue;
+                }
                 String valStr = val.toString();
-                if (valStr.isEmpty() || "null".equals(valStr)) continue;
-                if (valStr.startsWith("{") || valStr.startsWith("[")) continue;
-                if (valStr.length() > 300) continue;
-                contentLayout.addView(makeText(valStr, COLOR_TEXT_DESC, px(13), false, Gravity.START));
-                contentLayout.addView(makeSpacer(px(2)));
+                if (valStr.isEmpty() || "null".equals(valStr)
+                        || valStr.startsWith("{") || valStr.startsWith("[")
+                        || valStr.length() > 300) {
+                    continue;
+                }
+                M3Ui.body(card, valStr);
             }
         } catch (Exception e) {
-            MusicLog.e(TAG, "解析extInfo失败", e);
+            MusicLog.e(TAG, "解析 extInfo 失败", e);
         }
     }
 
-    private void displayResource(JSONObject resource) {
-        // Try resourceInfo first (used by song/artist/album blocks)
+    /** 单条百科资源：封面 + 标题 / 副标题；按块类型决定点击行为。 */
+    private void renderResource(LinearLayout card, JSONObject resource) {
         JSONObject resInfo = resource.optJSONObject("resourceInfo");
+        JSONObject resUi = resource.optJSONObject("uiElement");
 
-        // Also check for resource-level uiElement (used by 回忆坐标, 相似歌曲, 歌单 etc.)
-        JSONObject resUiElement = resource.optJSONObject("uiElement");
+        if (resInfo == null && resUi == null) {
+            return;
+        }
 
-        // If neither exists, nothing to show
-        if (resInfo == null && resUiElement == null) return;
-
-        // Extract cover URL for card thumbnail
-        String coverUrlRes = "";
-        if (resUiElement != null) {
-            // images is an array in the API response
-            JSONArray imgs = resUiElement.optJSONArray("images");
-            if (imgs != null && imgs.length() > 0) {
-                JSONObject img0 = imgs.optJSONObject(0);
+        String coverUrl = "";
+        if (resUi != null) {
+            JSONArray images = resUi.optJSONArray("images");
+            if (images != null && images.length() > 0) {
+                JSONObject img0 = images.optJSONObject(0);
                 if (img0 != null) {
-                    coverUrlRes = img0.optString("imageUrl", img0.optString("url", ""));
+                    coverUrl = img0.optString("imageUrl", img0.optString("url", ""));
                 }
             }
-            // Fallback: legacy single-object form
-            if (coverUrlRes.isEmpty()) {
-                JSONObject img = resUiElement.optJSONObject("image");
-                if (img != null) {
-                    coverUrlRes = img.optString("imageUrl", img.optString("url", ""));
+            if (coverUrl.isEmpty()) {
+                JSONObject image = resUi.optJSONObject("image");
+                if (image != null) {
+                    coverUrl = image.optString("imageUrl", image.optString("url", ""));
                 }
             }
         }
-        if (coverUrlRes.isEmpty() && resInfo != null) {
+        if (coverUrl.isEmpty() && resInfo != null) {
             JSONObject al = resInfo.optJSONObject("al");
             if (al != null) {
-                coverUrlRes = al.optString("picUrl", "");
+                coverUrl = al.optString("picUrl", "");
             }
-            if (coverUrlRes.isEmpty()) {
-                coverUrlRes = resInfo.optString("picUrl", resInfo.optString("coverImgUrl", ""));
-            }
-        }
-
-        // Create a horizontal card: [cover thumbnail] + [content column]
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.HORIZONTAL);
-        card.setPadding(px(8), px(6), px(8), px(6));
-        // 统一直角卡片底（bg_card_row 自带 inset，纵向多张卡片之间有缝隙）
-        card.setBackground(getResources().getDrawable(R.drawable.bg_card_row));
-        LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        cardParams.setMargins(0, px(3), 0, px(3));
-        card.setLayoutParams(cardParams);
-
-        // Cover thumbnail (40x40dp)
-        ImageView ivCover = new ImageView(this);
-        int coverSize = px(40);
-        LinearLayout.LayoutParams coverLp = new LinearLayout.LayoutParams(coverSize, coverSize);
-        coverLp.gravity = android.view.Gravity.CENTER_VERTICAL;
-        ivCover.setLayoutParams(coverLp);
-        ivCover.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        GradientDrawable coverBg = new GradientDrawable();
-        coverBg.setColor(0xFF333333);
-        coverBg.setCornerRadius(UiKit.cardRadiusPx(this));
-        ivCover.setBackground(coverBg);
-        if (!coverUrlRes.isEmpty()) {
-            NetworkImageLoader.load(ivCover, coverUrlRes);
-        }
-        card.addView(ivCover);
-
-        // Content column (right side)
-        LinearLayout rightLayout = new LinearLayout(this);
-        rightLayout.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1);
-        rightLp.setMarginStart(px(8));
-        rightLayout.setLayoutParams(rightLp);
-        card.addView(rightLayout);
-
-        // Display from uiElement if present (common in many block types)
-        if (resUiElement != null) {
-            JSONObject mainTitle = resUiElement.optJSONObject("mainTitle");
-            if (mainTitle != null) {
-                String title = mainTitle.optString("title", "");
-                if (!title.isEmpty()) {
-                    rightLayout.addView(makeText(title, COLOR_TEXT_PRIMARY, px(15), true, Gravity.START));
-                }
-            }
-            // subTitles is an array in the API response
-            JSONArray subTitles = resUiElement.optJSONArray("subTitles");
-            if (subTitles != null && subTitles.length() > 0) {
-                JSONObject st0 = subTitles.optJSONObject(0);
-                if (st0 != null) {
-                    String title = st0.optString("title", "");
-                    if (!title.isEmpty()) {
-                        rightLayout.addView(makeSmallLabel(title));
-                    }
-                }
-            } else {
-                // Fallback: legacy single-object form
-                JSONObject subTitle = resUiElement.optJSONObject("subTitle");
-                if (subTitle != null) {
-                    String title = subTitle.optString("title", "");
-                    if (!title.isEmpty()) {
-                        rightLayout.addView(makeSmallLabel(title));
-                    }
-                }
-            }
-            String ueDesc = resUiElement.optString("description", "");
-            if (!ueDesc.isEmpty()) {
-                rightLayout.addView(makeText(ueDesc, COLOR_TEXT_DESC, px(13), false, Gravity.START));
-            }
-            // Image text (used by some blocks)
-            JSONArray imgArr = resUiElement.optJSONArray("images");
-            if (imgArr != null && imgArr.length() > 0) {
-                JSONObject img0 = imgArr.optJSONObject(0);
-                if (img0 != null) {
-                    String imageText = img0.optString("title", "");
-                    if (!imageText.isEmpty()) {
-                        rightLayout.addView(makeSmallLabel(imageText));
-                    }
-                }
-            } else {
-                JSONObject image = resUiElement.optJSONObject("image");
-                if (image != null) {
-                    String imageText = image.optString("title", "");
-                    if (!imageText.isEmpty()) {
-                        rightLayout.addView(makeSmallLabel(imageText));
-                    }
-                }
+            if (coverUrl.isEmpty()) {
+                coverUrl = resInfo.optString("picUrl", resInfo.optString("coverImgUrl", ""));
             }
         }
-
-        // Display from resourceInfo if present
+        String nameParam = resInfo != null ? resInfo.optString("name", "") : "";
+        if (nameParam.isEmpty() && resUi != null) {
+            JSONObject mt = resUi.optJSONObject("mainTitle");
+            if (mt != null) {
+                nameParam = mt.optString("title", "");
+            }
+        }
+        String title = nameParam.isEmpty() ? "" : nameParam;
+        String subtitle = "";
         if (resInfo != null) {
-            // Name
-            String name = resInfo.optString("name", "");
-            if (!name.isEmpty()) {
-                // Avoid duplicate if uiElement already showed a title
-                if (resUiElement == null || resUiElement.optJSONObject("mainTitle") == null) {
-                    rightLayout.addView(makeText(name, COLOR_TEXT_PRIMARY, px(15), true, Gravity.START));
-                }
-            }
-
-            // Artists - check `ar` first, then `artist`
             JSONArray artists = resInfo.optJSONArray("ar");
-            if (artists == null) artists = resInfo.optJSONArray("artist");
+            if (artists == null) {
+                artists = resInfo.optJSONArray("artist");
+            }
+            if (artists == null) {
+                artists = resInfo.optJSONArray("artists");
+            }
             if (artists != null && artists.length() > 0) {
-                StringBuilder artistStr = new StringBuilder();
+                StringBuilder sb = new StringBuilder();
                 for (int a = 0; a < artists.length(); a++) {
                     JSONObject art = artists.optJSONObject(a);
-                    if (art == null) continue;
-                    if (artistStr.length() > 0) artistStr.append(" / ");
-                    artistStr.append(art.optString("name", ""));
-                    if (a == 0 && artistId <= 0) {
-                        artistId = art.optLong("id", 0);
+                    if (art == null) {
+                        continue;
                     }
+                    if (sb.length() > 0) {
+                        sb.append(" / ");
+                    }
+                    sb.append(art.optString("name", ""));
                 }
-                rightLayout.addView(makeSmallLabel("歌手: " + artistStr.toString()));
+                subtitle = sb.toString();
             }
-
-            // Album
             JSONObject album = resInfo.optJSONObject("album");
-            if (album == null) album = resInfo.optJSONObject("al");
+            if (album == null) {
+                album = resInfo.optJSONObject("al");
+            }
             if (album != null) {
                 String albumName = album.optString("name", "");
                 if (!albumName.isEmpty()) {
-                    rightLayout.addView(makeSmallLabel("专辑: " + albumName));
+                    subtitle = subtitle.isEmpty() ? albumName : subtitle + " · " + albumName;
                 }
-            }
-
-            // Description
-            String desc = resInfo.optString("desc", "");
-            if (!desc.isEmpty()) {
-                rightLayout.addView(makeSpacer(px(3)));
-                rightLayout.addView(makeText(desc, COLOR_TEXT_DESC, px(13), false, Gravity.START));
             }
         }
-
-        // Also check for extInfo at the resource level (some blocks put data here)
-        JSONObject extInfo = resource.optJSONObject("resourceExtInfo");
-        if (extInfo != null) {
-            // Some blocks store artists/songs/playlists here
-            JSONArray songData = extInfo.optJSONArray("songs");
-            if (songData != null) {
-                for (int s = 0; s < songData.length(); s++) {
-                    JSONObject song = songData.optJSONObject(s);
-                    if (song == null) continue;
-                    String sName = song.optString("name", "");
-                    if (!sName.isEmpty()) {
-                        rightLayout.addView(makeSmallLabel("• " + sName));
-                    }
-                }
-            }
-            // Playlist info
-            String playlistName = extInfo.optString("name", "");
-            if (!playlistName.isEmpty() && resInfo == null) {
-                rightLayout.addView(makeSmallLabel(playlistName));
-            }
-            int playCount = extInfo.optInt("playCount", 0);
-            if (playCount > 0) {
-                rightLayout.addView(makeSmallLabel("播放: " + formatCount(playCount)));
-            }
-            int trackCount = extInfo.optInt("trackCount", 0);
-            if (trackCount > 0) {
-                rightLayout.addView(makeSmallLabel("歌曲数: " + trackCount));
-            }
+        if (title.isEmpty()) {
+            title = subtitle.isEmpty() ? "未命名" : subtitle;
         }
 
-        // Only add card if the content column has children
-        if (rightLayout.getChildCount() > 0) {
-            // Add click handler for song blocks
-            boolean isSongBlock = currentBlockCode.contains("SIMILAR_SONG")
-                    || currentBlockCode.contains("REC_SONG");
-            boolean isPlaylistBlock = currentBlockCode.contains("PLAYLIST");
+        LinearLayout row = buildMediaRow(title, subtitle, coverUrl);
 
-            if (isSongBlock) {
-                long resId = resInfo != null ? resInfo.optLong("id", 0) : 0;
-                if (resId <= 0) resId = parseResourceId(resource);
-                String resName = resInfo != null ? resInfo.optString("name", "") : "";
-                if (resName.isEmpty() && resUiElement != null) {
-                    JSONObject mt = resUiElement.optJSONObject("mainTitle");
-                    if (mt != null) resName = mt.optString("title", "");
-                }
-                String resArtist = "";
-                if (resInfo != null) {
-                    JSONArray ars = resInfo.optJSONArray("ar");
-                    if (ars == null) ars = resInfo.optJSONArray("artist");
-                    if (ars == null) ars = resInfo.optJSONArray("artists");
-                    if (ars != null && ars.length() > 0) {
-                        JSONObject a0 = ars.optJSONObject(0);
-                        if (a0 != null) resArtist = a0.optString("name", "");
-                    }
-                    if (resArtist.isEmpty()) {
-                        resArtist = resInfo.optString("artistName", "");
-                    }
-                }
-                // Fall back to uiElement subTitles[] array if artist not found in resInfo
-                if (resArtist.isEmpty() && resUiElement != null) {
-                    JSONArray sts = resUiElement.optJSONArray("subTitles");
-                    if (sts != null && sts.length() > 0) {
-                        JSONObject st0 = sts.optJSONObject(0);
-                        if (st0 != null) resArtist = st0.optString("title", "");
-                    }
-                    if (resArtist.isEmpty()) {
-                        JSONObject st = resUiElement.optJSONObject("subTitle");
-                        if (st != null) resArtist = st.optString("title", "");
-                    }
-                }
-                if (resId > 0) {
-                    currentBlockSongs.add(new Song(resId, resName, resArtist, ""));
-                }
-                // Artist is already shown above via uiElement.subTitles or resInfo.ar rendering
-                final int songIdx = currentBlockSongs.size() - 1;
-                if (resId > 0) {
-                    card.setClickable(true);
-                    card.setOnClickListener(v -> playSimilarSongs(currentBlockSongs, songIdx));
-                }
-            } else if (isPlaylistBlock) {
-                long plId = resInfo != null ? resInfo.optLong("id", 0) : 0;
-                if (plId <= 0 && extInfo != null) plId = extInfo.optLong("id", 0);
-                if (plId <= 0) plId = parseResourceId(resource);
-                String plName = "";
-                if (resInfo != null) plName = resInfo.optString("name", "");
-                if (plName.isEmpty() && resUiElement != null) {
-                    JSONObject mt = resUiElement.optJSONObject("mainTitle");
-                    if (mt != null) plName = mt.optString("title", "");
-                }
-                int plTrackCount = 0;
-                if (extInfo != null) plTrackCount = extInfo.optInt("trackCount", 0);
-                if (plTrackCount <= 0 && resInfo != null) plTrackCount = resInfo.optInt("trackCount", 0);
-                rightLayout.addView(makeSmallLabel("点击查看歌单"));
-                final long finalPlId = plId;
-                final String finalPlName = plName;
-                final int finalPlTrackCount = plTrackCount;
-                if (finalPlId > 0) {
-                    card.setClickable(true);
-                    card.setOnClickListener(v -> openPlaylistDetail(finalPlId, finalPlName, finalPlTrackCount, ""));
-                }
+        boolean isSongBlock = currentBlockCode.contains("SIMILAR_SONG")
+                || currentBlockCode.contains("REC_SONG");
+        boolean isPlaylistBlock = currentBlockCode.contains("PLAYLIST");
+
+        if (isSongBlock) {
+            long resId = resInfo != null ? resInfo.optLong("id", 0) : 0;
+            if (resId <= 0) {
+                resId = parseResourceId(resource);
             }
-            contentLayout.addView(card);
+            if (resId > 0) {
+                currentBlockSongs.add(new Song(resId, title, subtitle, ""));
+                final int idx = currentBlockSongs.size() - 1;
+                row.setClickable(true);
+                row.setOnClickListener(v -> playList(currentBlockSongs, idx));
+            }
+        } else if (isPlaylistBlock) {
+            long plId = resInfo != null ? resInfo.optLong("id", 0) : 0;
+            if (plId <= 0) {
+                plId = parseResourceId(resource);
+            }
+            final long finalId = plId;
+            final String finalName = title;
+            if (finalId > 0) {
+                row.setClickable(true);
+                row.setOnClickListener(v -> openPlaylistDetail(finalId, finalName, 0, ""));
+            }
         }
+        card.addView(row);
+    }
+
+    /** 封面 + 标题 / 副标题的行（封面只在有 URL 时占位）。 */
+    private LinearLayout buildMediaRow(String title, String subtitle, String coverUrl) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackgroundResource(R.drawable.bg_row_transparent_ripple);
+        row.setPadding(M3Ui.px(this, 4), M3Ui.px(this, 6),
+                M3Ui.px(this, 4), M3Ui.px(this, 6));
+
+        if (coverUrl != null && !coverUrl.isEmpty()) {
+            ImageView iv = new ImageView(this);
+            int size = M3Ui.px(this, 40);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(ThemeManager.surfaceContainer(this));
+            bg.setCornerRadius(M3Ui.px(this, 10));
+            iv.setBackground(bg);
+            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(size, size);
+            lp.setMarginEnd(M3Ui.px(this, 10));
+            iv.setLayoutParams(lp);
+            NetworkImageLoader.loadThumb(iv, coverUrl);
+            row.addView(iv);
+        }
+
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.setLayoutParams(new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView tvTitle = new TextView(this);
+        tvTitle.setText(title);
+        tvTitle.setTextColor(onSurface);
+        tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_PX, M3Ui.px(this, 16));
+        tvTitle.setSingleLine(true);
+        tvTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        column.addView(tvTitle);
+
+        if (subtitle != null && !subtitle.isEmpty()) {
+            TextView tvSub = new TextView(this);
+            tvSub.setText(subtitle);
+            tvSub.setTextColor(onSurfaceVariant);
+            tvSub.setTextSize(TypedValue.COMPLEX_UNIT_PX, M3Ui.px(this, 12));
+            tvSub.setSingleLine(true);
+            tvSub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            column.addView(tvSub);
+        }
+        row.addView(column);
+        return row;
     }
 
     private String formatCount(int count) {
@@ -879,122 +931,28 @@ public class SongInfoActivity extends BaseWatchActivity {
         return String.valueOf(count);
     }
 
-    /** Parse resource ID trying numeric 'id' field first, then 'resourceId' string. */
     private long parseResourceId(JSONObject resource) {
-        // Try numeric id first
         long id = resource.optLong("id", 0);
-        if (id > 0) return id;
-        // Try resourceId string field (common in wiki API responses)
+        if (id > 0) {
+            return id;
+        }
         String rid = resource.optString("resourceId", "");
         if (!rid.isEmpty()) {
-            try { return Long.parseLong(rid); } catch (NumberFormatException ignored) {}
+            try {
+                return Long.parseLong(rid);
+            } catch (NumberFormatException ignored) {
+            }
         }
         return 0;
     }
 
-    private void displayUiElement(JSONObject uiElement) {
-        JSONObject mainTitle = uiElement.optJSONObject("mainTitle");
-        if (mainTitle != null) {
-            String title = mainTitle.optString("title", "");
-            if (!title.isEmpty()) {
-                contentLayout.addView(makeText(title, COLOR_TEXT_PRIMARY, px(15), true, Gravity.START));
-            }
-        }
-        JSONObject subTitle = uiElement.optJSONObject("subTitle");
-        if (subTitle != null) {
-            String title = subTitle.optString("title", "");
-            if (!title.isEmpty()) {
-                contentLayout.addView(makeText(title, COLOR_TEXT_DESC, px(13), false, Gravity.START));
-            }
-        }
-        String description = uiElement.optString("description", "");
-        if (!description.isEmpty()) {
-            contentLayout.addView(makeText(description, COLOR_TEXT_DESC, px(13), false, Gravity.START));
-        }
-    }
+    // ==================== 跳转 ====================
 
-    // ─── Step 3: Fetch artist description ─────────────────────────────
-
-    private void fetchArtistDesc() {
-        if (artistId <= 0) {
-            MusicLog.d(TAG, "无歌手ID，跳过歌手百科请求");
-            fetchSongWiki();
+    private void playList(List<Song> list, int index) {
+        if (list.isEmpty() || index < 0 || index >= list.size()) {
             return;
         }
-
-        contentLayout.addView(makeSpacer(px(6)));
-        contentLayout.addView(makeDivider());
-        contentLayout.addView(makeSpacer(px(6)));
-        addSectionHeader(R.drawable.ic_mic, "歌手百科");
-
-        final TextView tvArtistLoading = makeText("加载歌手详情...", COLOR_TEXT_SECONDARY, px(13), false, Gravity.START);
-        contentLayout.addView(tvArtistLoading);
-
-        MusicLog.op(TAG, "请求歌手百科", "artistId=" + artistId);
-
-        MusicApiHelper.getArtistDesc(artistId, cookie, new MusicApiHelper.ArtistDescCallback() {
-            @Override
-            public void onResult(String briefDesc, JSONArray introduction) {
-                MusicLog.d(TAG, "歌手百科返回: briefDesc长度=" + (briefDesc != null ? briefDesc.length() : 0)
-                        + " introduction段数=" + (introduction != null ? introduction.length() : 0));
-                contentLayout.removeView(tvArtistLoading);
-                displayArtistDesc(briefDesc, introduction);
-                fetchSongWiki();
-            }
-
-            @Override
-            public void onError(String message) {
-                MusicLog.e(TAG, "歌手百科获取失败: " + message);
-                tvArtistLoading.setText("歌手详情加载失败: " + message);
-                fetchSongWiki();
-            }
-        });
-    }
-
-    private void displayArtistDesc(String briefDesc, JSONArray introduction) {
-        if ((briefDesc == null || briefDesc.isEmpty())
-                && (introduction == null || introduction.length() == 0)) {
-            contentLayout.addView(makeText("暂无歌手百科信息", COLOR_TEXT_SECONDARY, px(13), false, Gravity.START));
-            contentLayout.addView(makeSpacer(px(16)));
-            return;
-        }
-
-        if (briefDesc != null && !briefDesc.isEmpty()) {
-            contentLayout.addView(makeText("简介", COLOR_TEXT_PRIMARY, px(15), true, Gravity.START));
-            contentLayout.addView(makeSpacer(px(3)));
-            contentLayout.addView(makeText(briefDesc, COLOR_TEXT_DESC, px(14), false, Gravity.START));
-        }
-
-        if (introduction != null && introduction.length() > 0) {
-            for (int i = 0; i < introduction.length(); i++) {
-                JSONObject section = introduction.optJSONObject(i);
-                if (section == null) continue;
-
-                String ti = section.optString("ti", "");
-                String txt = section.optString("txt", "");
-
-                if (!ti.isEmpty()) {
-                    contentLayout.addView(makeSpacer(px(8)));
-                    contentLayout.addView(makeText(ti, COLOR_TEXT_PRIMARY, px(15), true, Gravity.START));
-                }
-                if (!txt.isEmpty()) {
-                    contentLayout.addView(makeSpacer(px(3)));
-                    contentLayout.addView(makeText(txt, COLOR_TEXT_DESC, px(14), false, Gravity.START));
-                }
-            }
-        }
-
-        contentLayout.addView(makeSpacer(px(16)));
-    }
-
-    // ── Playback helpers ────────────────────────────────────────────────
-
-    /**
-     * Play a song from a captured similar songs list, filling the playlist with all similar songs.
-     */
-    private void playSimilarSongs(List<Song> songList, int index) {
-        if (songList.isEmpty() || index < 0 || index >= songList.size()) return;
-        MusicPlayerManager.getInstance().setPlaylist(new ArrayList<>(songList), index);
+        MusicPlayerManager.getInstance().setPlaylist(new ArrayList<>(list), index);
         MusicPlayerManager.getInstance().playCurrent();
         Intent intent = new Intent(this, MainActivity.class);
         intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
@@ -1008,55 +966,7 @@ public class SongInfoActivity extends BaseWatchActivity {
         intent.putExtra("playlist_name", name != null ? name : "");
         intent.putExtra("track_count", trackCount);
         intent.putExtra("creator", creator != null ? creator : "");
-        // creator_user_id and is_liked_playlist not available from simiPlaylist API;
-        // PlaylistDetailActivity will self-correct from API response
         startActivity(intent);
-    }
-
-    // ── UI helpers ──────────────────────────────────────────────────────
-
-    private void addSectionHeader(String title) {
-        addSectionHeader(R.drawable.ic_info, title);
-    }
-
-    private void addSectionHeader(int iconRes, String title) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        row.setPadding(0, px(2), 0, 0);
-
-        ImageView icon = new ImageView(this);
-        icon.setImageResource(iconRes);
-        icon.setColorFilter(com.qinghe.music163pro.util.UiKit.COLOR_ACCENT);
-        int iconSize = px(15);
-        LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(iconSize, iconSize);
-        iconParams.setMarginEnd(px(5));
-        icon.setLayoutParams(iconParams);
-        row.addView(icon);
-
-        TextView tv = new TextView(this);
-        tv.setText(title);
-        tv.setTextColor(com.qinghe.music163pro.util.UiKit.COLOR_ACCENT);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(16));
-        tv.setTypeface(null, Typeface.BOLD);
-        row.addView(tv);
-
-        contentLayout.addView(row);
-        contentLayout.addView(makeSpacer(px(4)));
-    }
-
-    /** 「查看歌手主页」入口：带歌手 id 打开歌手页。 */
-    private void addArtistEntry() {
-        artistEntryAdded = true;
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        row.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        row.addView(buildEntryPill("查看歌手主页 ›", v -> openArtistPage()));
-        contentLayout.addView(row);
     }
 
     private void openArtistPage() {
@@ -1072,128 +982,5 @@ public class SongInfoActivity extends BaseWatchActivity {
         intent.putExtra("id", songId);
         intent.putExtra("title", songName == null ? "" : songName);
         startActivity(intent);
-    }
-
-    /**
-     * 歌曲页的两条「顺藤摸瓜」入口：查看歌手主页 / 相似歌曲。
-     *
-     * <p>竖排而不是横排 —— 表盘可用宽度约 358px，两个胶囊横着放就会溢出
-     * （每个中文 ≈ 24px，加内边距后「查看歌手主页 ›」已经占约 200px）。</p>
-     *
-     * <p>这里<strong>不放心动模式</strong>：它以「当前歌 + 所在歌单」为种子，
-     * 单曲来源没有歌单上下文，做不出有意义的队列。入口放在主页面浮层里，
-     * 且只在正在播放歌单时出现。</p>
-     *
-     * <p>只加一次：歌曲详情请求成功走 {@code displaySongDetail}、失败走
-     * {@code displayBasicInfo}，两条路都会走到这里。</p>
-     */
-    private void addSongNavEntries() {
-        if (songNavAdded) {
-            return;
-        }
-        songNavAdded = true;
-
-        LinearLayout column = new LinearLayout(this);
-        column.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        colLp.setMargins(0, px(3), 0, px(2));
-        column.setLayoutParams(colLp);
-
-        // 失败分支里 addArtistEntry() 已经加过歌手入口，这里不要重复加
-        if (artistId > 0 && !artistEntryAdded) {
-            column.addView(buildEntryPill("查看歌手主页 ›", v -> openArtistPage()));
-        }
-        if (songId > 0) {
-            column.addView(buildEntryPill("相似歌曲 ›", v -> openSimilarSongs()));
-        }
-
-        if (column.getChildCount() > 0) {
-            contentLayout.addView(column);
-        }
-    }
-
-    /** 胶囊形入口按钮（半透明底 + 主色文字），歌曲页几个入口共用。 */
-    private TextView buildEntryPill(String text, View.OnClickListener listener) {
-        TextView tv = new TextView(this);
-        tv.setText(text);
-        tv.setTextColor(com.qinghe.music163pro.util.UiKit.COLOR_ACCENT);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(14));
-        tv.setGravity(android.view.Gravity.CENTER);
-        tv.setPadding(px(10), px(4), px(10), px(4));
-        GradientDrawable pill = new GradientDrawable();
-        pill.setColor(0x1AFFFFFF);
-        pill.setCornerRadius(px(10));
-        tv.setBackground(pill);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = px(4);
-        tv.setLayoutParams(lp);
-        tv.setClickable(true);
-        tv.setFocusable(true);
-        tv.setOnClickListener(listener);
-        return tv;
-    }
-
-    private void addInfoRow(String label, String value) {
-        if (value == null || value.isEmpty()) return;
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        row.setPadding(0, px(1), 0, px(1));
-
-        TextView tvLabel = new TextView(this);
-        tvLabel.setText(label + "：");
-        tvLabel.setTextColor(COLOR_TEXT_SECONDARY);
-        tvLabel.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(14));
-
-        TextView tvValue = new TextView(this);
-        tvValue.setText(value);
-        tvValue.setTextColor(COLOR_TEXT_PRIMARY);
-        tvValue.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(14));
-        tvValue.setLayoutParams(new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-        row.addView(tvLabel);
-        row.addView(tvValue);
-        contentLayout.addView(row);
-    }
-
-    private TextView makeSmallLabel(String text) {
-        TextView tv = new TextView(this);
-        tv.setText(text);
-        tv.setTextColor(COLOR_TEXT_SECONDARY);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(12));
-        tv.setPadding(0, px(1), 0, 0);
-        return tv;
-    }
-
-    private TextView makeText(String text, int color, int sizePx, boolean bold, int gravity) {
-        TextView tv = new TextView(this);
-        tv.setText(text);
-        tv.setTextColor(color);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizePx);
-        if (bold) tv.setTypeface(tv.getTypeface(), Typeface.BOLD);
-        tv.setGravity(gravity);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        tv.setLayoutParams(params);
-        return tv;
-    }
-
-    private View makeSpacer(int heightPx) {
-        View spacer = new View(this);
-        spacer.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, heightPx));
-        return spacer;
-    }
-
-    private View makeDivider() {
-        View divider = new View(this);
-        divider.setBackgroundColor(COLOR_DIVIDER);
-        divider.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, px(1)));
-        return divider;
     }
 }

@@ -53,6 +53,20 @@ public class DailyRecommendActivity extends BaseWatchActivity {
         tvStatus = findViewById(R.id.tv_status);
         listView = findViewById(R.id.lv_daily_songs);
 
+        // 2026-12-12：随机播放（洗牌今日推荐），与其它歌曲列表口径一致
+        View btnShuffle = findViewById(R.id.btn_daily_shuffle);
+        if (btnShuffle != null) {
+            btnShuffle.setOnClickListener(v -> {
+                if (com.qinghe.music163pro.util.ShufflePlay.start(
+                        this, new ArrayList<>(songs))) {
+                    startActivity(new Intent(this, MainActivity.class)
+                            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                    | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+                    finish();
+                }
+            });
+        }
+
         adapter = new ArrayAdapter<Song>(this, R.layout.item_song, R.id.tv_item_name, songs) {
             @Override
             public View getView(int position, View convertView, ViewGroup parent) {

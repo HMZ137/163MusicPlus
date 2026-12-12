@@ -1014,12 +1014,6 @@ public class MusicPlayerManager {
             return;
         }
         scrobbledSongId = song.getId();
-        // 2026-12-08：实测只有「真实歌单 id」作 sourceId 才会被官方计入，
-        // 用 songId 兜底会返回 code:200 但静默丢弃。来源无效时干脆不发。
-        if (sourcePlaylistId <= 0) {
-            android.util.Log.i("Scrobble", "跳过打卡：无有效歌单来源 songId=" + song.getId());
-            return;
-        }
         // time 传真实播放秒数（官方「听歌时长」按它累计），不超过歌曲总时长
         long durationMs = getDuration();
         long playedMs = getCurrentPosition();
@@ -1027,10 +1021,14 @@ public class MusicPlayerManager {
             playedMs = durationMs;
         }
         int playedSeconds = (int) (playedMs / 1000L);
+        // sourceId 取不到就传 0（网页端从搜索结果直接播就是 0）。
+        // 2026-12-12 之前这里「无来源直接不发」，导致每日推荐 / 收藏 / 搜索 /
+        // 排行榜这些入口一首都不会上报 —— 现在 clientlog 接口接受 0。
+        long src = sourcePlaylistId > 0 ? sourcePlaylistId : 0L;
         android.util.Log.i("Scrobble", "触发打卡: songId=" + song.getId()
                 + " pos=" + getCurrentPosition() + " time=" + playedSeconds
-                + " sourceId=" + sourcePlaylistId);
-        MusicApiHelper.scrobble(song.getId(), sourcePlaylistId, playedSeconds, getCookie());
+                + " sourceId=" + src);
+        MusicApiHelper.scrobble(song.getId(), src, playedSeconds, getCookie());
     }
 
     /** 取不到播放地址时最多连续自动跳过几首（防整列表灰歌时无限跳）。 */
@@ -1313,6 +1311,10 @@ public class MusicPlayerManager {
 
         notifySongChanged(song);
         savePlaybackState();
+
+        // 每开始「一新次播放」就清掉上一轮的打卡标记：单曲循环 / 同一首重播时，
+        // 这一轮播满 30 秒应该再计一次（原先按 songId 去重会让重播永远不再上报）。
+        scrobbledSongId = -1L;
 
         // 2026-11-28 修「本地收藏走了直链解析」：
         // 这里曾经有一段「只要 url 是 http(s) 就走 DirectPlayback 下载」的分支。

@@ -23,13 +23,13 @@ public class SettingsPageActivity extends BaseWatchActivity {
 
     public static final String EXTRA_PAGE = "settings_page";
 
-    private LinearLayout container;
-    private String page;
+    protected LinearLayout container;
+    protected String page;
 
     // 2026-12-07 M3E：颜色跟随主题
-    private int onSurface;
-    private int onSurfaceVariant;
-    private int surfaceHigh;
+    protected int onSurface;
+    protected int onSurfaceVariant;
+    protected int surfaceHigh;
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -54,6 +54,23 @@ public class SettingsPageActivity extends BaseWatchActivity {
         addTitle(titleOf(page));
         // 2026-11-22：分类引导简介 —— 完整显示，不截断
         addTitleIntro(introOf(page));
+        buildContent();
+        // 2026-11-22：首次进入设置，提示简介可展开（5 秒内不可关闭）
+        showExpandHintOnce();
+        // 2026-11-22：卡顿定位 —— 项数越多越卡，先量化整段构建耗时
+        com.qinghe.music163pro.util.MusicLog.i("SettingsPerf",
+                "page=" + page + " 构建完成，rows=" + container.getChildCount()
+                        + " 耗时=" + (android.os.SystemClock.uptimeMillis() - buildStartMs) + "ms");
+    }
+
+    /**
+     * 按当前 page 渲染正文。
+     *
+     * <p>2026-12-12：抽出来供子类覆盖 —— 「本地音乐」设置页（原独立 xml 页）现在继承本类，
+     * 用<b>同一套行构件</b>（{@link #addRow} / {@link #addSwitchRow} / {@link #addRowWithSub}）
+     * 渲染自己的内容，视觉与其它五个分类页完全一致。</p>
+     */
+    protected void buildContent() {
         if ("appearance".equals(page)) {
             buildAppearance();
         } else if ("playback".equals(page)) {
@@ -65,19 +82,13 @@ public class SettingsPageActivity extends BaseWatchActivity {
         } else {
             buildAbout();
         }
-        // 2026-11-22：首次进入设置，提示简介可展开（5 秒内不可关闭）
-        showExpandHintOnce();
-        // 2026-11-22：卡顿定位 —— 项数越多越卡，先量化整段构建耗时
-        com.qinghe.music163pro.util.MusicLog.i("SettingsPerf",
-                "page=" + page + " 构建完成，rows=" + container.getChildCount()
-                        + " 耗时=" + (android.os.SystemClock.uptimeMillis() - buildStartMs) + "ms");
     }
 
-    private String titleOf(String p) {
+    protected String titleOf(String p) {
         switch (p) {
             case "playback": return "播放与音质";
             case "interaction": return "交互与浮层";
-            case "data": return "数据与工具";
+            case "data": return "工具与更新";
             case "about": return "关于";
             default: return "外观与显示";
         }
@@ -192,13 +203,9 @@ public class SettingsPageActivity extends BaseWatchActivity {
                             com.qinghe.music163pro.util.UiKit.PREF_THEME_GLOW, on).apply();
                     toastEffectHint();
                 });
-        addSwitchRow("列表顶部渐隐", "列表滚动时顶部卡片逐渐融入背景，避免与标题栏硬切",
-                prefs.getBoolean(com.qinghe.music163pro.util.UiKit.PREF_LIST_FADE, false),
-                (btn, on) -> {
-                    prefs.edit().putBoolean(
-                            com.qinghe.music163pro.util.UiKit.PREF_LIST_FADE, on).apply();
-                    toastEffectHint();
-                });
+        // 2026-12-12：需求「列表顶部渐隐改为默认关并隐藏开关」——
+        // 这一行已删除，效果本身也在 BaseWatchActivity.applyListFade() 里整体下线，
+        // 老用户 prefs 里留着的 true 不会再起作用。
 
         addSection("屏幕");
         addSwitchRow("屏幕常亮", "保持屏幕不熄灭",
@@ -504,6 +511,10 @@ public class SettingsPageActivity extends BaseWatchActivity {
                             } catch (NumberFormatException ignored) {
                             }
                         }));
+        // 2026-12-12：本地曲目（没有网易云 id）按「歌名 + 歌手」联网匹配歌词
+        addSwitchRow("本地歌词联网匹配", "本地歌没有 .lrc 时，按歌名+歌手在线找歌词",
+                com.qinghe.music163pro.util.LocalLyricMatcher.isEnabled(this),
+                (btn, on) -> com.qinghe.music163pro.util.LocalLyricMatcher.setEnabled(this, on));
     }
 
     private String recognitionModeLabel() {
@@ -517,17 +528,58 @@ public class SettingsPageActivity extends BaseWatchActivity {
                 ? "每行" : "阻塞";
     }
 
-    // ==================== 数据与工具 ====================
+    // ==================== 工具与更新 ====================
 
     private void buildData() {
+        // 2026-12-12：A–Z 字母跳转的口径（本地 / 收藏单曲 / 歌单 / 下载 / 我的歌单 共用一套分组）
+        addSection("字母跳转");
+        addSwitchRow("假名西里尔转写", "关掉后这些曲名归到 # 组",
+                com.qinghe.music163pro.util.LetterJumpPrefs.isTranslit(this),
+                (btn, on) -> com.qinghe.music163pro.util.LetterJumpPrefs.setTranslit(this, on));
+
         addSection("存储");
         // 2026-11-28：清理缓存行显示实时占用（小字），菜单里多一个「清理整个缓存区」
         cacheSubView = addRowWithSub("清理缓存", "统计中…", this::showClearCacheMenu);
         refreshCacheStat();
         addRow("编辑更多页面", "自定义「更多」页显示项", () ->
                 startActivity(new Intent(this, EditMoreActivity.class)));
-        addRow("其它工具", "导出音乐 / 小天才模块", () ->
-                startActivity(new Intent(this, SettingsActivity.class)));
+        // 2026-12-12：原「其它工具」一项整跳老 MD2 设置页（SettingsActivity）。该页已删除
+        //（它的 13 项里 9 项在本页早就有对应），剩下三项在这里就地补齐，功能与文案不变。
+        // 先建行拿到副标题 TextView，再单独绑点击 —— 若在 addRowWithSub 的 lambda 里引用
+        // 这个还没初始化的 final 变量，javac 会报「可能尚未初始化」。
+        final TextView exportSub = addRowWithSub("导出音乐",
+                "把下载的歌曲复制到你选择的位置", () -> {
+                });
+        // buildRow 是 VERTICAL LinearLayout，子 View 依次是「标题、说明」——
+        // 所以副标题的 parent 就是行本身。原先取了两层 parent（拿到了整个 container），
+        // 点行时事件被行自己的空 action 吃掉，表现就是「按了没反应」。
+        if (exportSub != null && exportSub.getParent() instanceof View) {
+            ((View) exportSub.getParent()).setOnClickListener(v ->
+                    com.qinghe.music163pro.util.ExportHelper.chooseTarget(this,
+                            new com.qinghe.music163pro.util.ExportHelper.Callback() {
+                                @Override
+                                public void onStart() {
+                                    exportSub.setText("导出中…");
+                                }
+
+                                @Override
+                                public void onProgress(int done, int total, String currentName) {
+                                    if (isFinishing()) {
+                                        return;
+                                    }
+                                    exportSub.setText("导出中 " + done + "/" + total);
+                                }
+
+                                @Override
+                                public void onFinished(String message) {
+                                    exportSub.setText("把下载的歌曲复制到你选择的位置");
+                                }
+                            }));
+        }
+        addRow("播放统计", "收听时长与播放次数排行", () ->
+                startActivity(new Intent(this, PlaybackStatsActivity.class)));
+        addRow("小天才模块", "小天才手表专属功能", () ->
+                startActivity(new Intent(this, XtcModuleActivity.class)));
 
         // 2026-11-29：更新方式从「关于」移到这里（它是常用设置，不该埋在关于里），
         // 且不再弹三个大按钮的浮层（小屏上过于挤压）——改成点一次行就切到下一个选项。
@@ -635,7 +687,7 @@ public class SettingsPageActivity extends BaseWatchActivity {
         // UpdateChecker.VersionInfo.isLatest()（版本名日期码比较）判定，
         // 已是最新就 Toast，确实有新版才进更新页（与旧设置页 checkUpdateManually 同一套逻辑）。
         addRow("检测更新", "检查是否有新版本", this::checkUpdateManually);
-        // 2026-11-29：「更新方式」已移到「数据与工具」页，这里是关于页不再重复。
+        // 2026-11-29：「更新方式」已移到「工具与更新」页，这里是关于页不再重复。
         addRow("帮助", "使用说明", () ->
                 startActivity(new Intent(this, HelpActivity.class)));
         addRow("意见反馈", "问题分类 + 一句话描述", () ->
@@ -805,7 +857,7 @@ public class SettingsPageActivity extends BaseWatchActivity {
 
     // ==================== 行构建 ====================
 
-    private void addTitle(String text) {
+    protected void addTitle(String text) {
         TextView t = new TextView(this);
         t.setText(text);
         t.setTextColor(com.qinghe.music163pro.util.ThemeManager.onSurface(this));
@@ -829,7 +881,7 @@ public class SettingsPageActivity extends BaseWatchActivity {
      * 三四行，进页面第一屏几乎全是灰字。现在收成<b>最多两行 + 省略号</b>，
      * 点一下展开完整内容（与设置项说明同一套交互），把首屏让给真正能点的设置行。</p>
      */
-    private void addTitleIntro(String intro) {
+    protected void addTitleIntro(String intro) {
         TextView t = new TextView(this);
         t.setText(intro);
         t.setTextColor(com.qinghe.music163pro.util.ThemeManager.onSurfaceVariant(this));
@@ -846,30 +898,30 @@ public class SettingsPageActivity extends BaseWatchActivity {
     }
 
     /** 各分类的引导简介文案。 */
-    private String introOf(String p) {
+    protected String introOf(String p) {
         switch (p) {
             case "playback": return "均衡器、表冠调音量、随机切歌、试听跳过、解析接口、定时退出、播放/收藏/变速/计时模式";
             case "interaction": return "左滑返回、全局返回按钮、识曲模式、歌词滚动模式与偏移校准";
-            case "data": return "缓存清理、导出、Cookie、开源信息";
+            case "data": return "字母跳转、缓存清理、导出与播放统计、更多页编辑、更新方式";
             case "about": return "版本信息、检测更新、开源许可";
             default: return "主题、背景、界面缩放与字号、屏幕常亮与防烧屏、播放页歌名显示、歌词字号与底衬";
         }
     }
 
     /** 小标题（需求 2026-11-21：设置页冗余标题已清理，不再渲染；方法保留避免改调用点）。 */
-    private void addSection(String name) {
+    protected void addSection(String name) {
         // no-op
     }
 
     /** 加一行并返回它的副标题 TextView，便于原地刷新（不重建整页）。 */
-    private TextView addRefreshableRow(String title, String sub, Runnable action) {
+    protected TextView addRefreshableRow(String title, String sub, Runnable action) {
         LinearLayout row = buildRow(title, sub);
         row.setOnClickListener(v -> action.run());
         container.addView(row);
         return (TextView) row.getChildAt(row.getChildCount() - 1);
     }
 
-    private void addRow(String title, String sub, Runnable action) {
+    protected void addRow(String title, String sub, Runnable action) {
         LinearLayout row = buildRow(title, sub);
         row.setOnClickListener(v -> action.run());
         container.addView(row);
@@ -880,7 +932,7 @@ public class SettingsPageActivity extends BaseWatchActivity {
      * （2026-11-28：清理缓存要显示实时占用）。这类动态说明一律**不折叠**，
      * 否则它会把整行的点击吃掉 —— 行本身是要点的按钮。
      */
-    private TextView addRowWithSub(String title, String sub, Runnable action) {
+    protected TextView addRowWithSub(String title, String sub, Runnable action) {
         LinearLayout row = buildRow(title, sub, false);
         row.setOnClickListener(v -> action.run());
         container.addView(row);
@@ -889,7 +941,7 @@ public class SettingsPageActivity extends BaseWatchActivity {
     }
 
     /** 「标题 + 副标题 + MD3 开关」行（需求 2026-11-21：纯开关不再用「开/关」文字指示）。 */
-    private void addSwitchRow(String title, String sub, boolean initial,
+    protected void addSwitchRow(String title, String sub, boolean initial,
                               android.widget.CompoundButton.OnCheckedChangeListener l) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -934,7 +986,7 @@ public class SettingsPageActivity extends BaseWatchActivity {
         container.addView(row);
     }
 
-    private TextView addValueRow(String title, String initialValue) {
+    protected TextView addValueRow(String title, String initialValue) {
         return addValueRow(title, null, initialValue);
     }
 
@@ -942,7 +994,7 @@ public class SettingsPageActivity extends BaseWatchActivity {
      * 带说明的「标题 + 说明 + 右侧数值」行（2026-11-28：识曲模式这类需要解释的取值项）。
      * sub 传 null 时与 {@link #addValueRow(String, String)} 完全一致。
      */
-    private TextView addValueRow(String title, String sub, String initialValue) {
+    protected TextView addValueRow(String title, String sub, String initialValue) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(android.view.Gravity.CENTER_VERTICAL);
@@ -995,7 +1047,7 @@ public class SettingsPageActivity extends BaseWatchActivity {
         return value;
     }
 
-    private LinearLayout buildRow(String title, String sub) {
+    protected LinearLayout buildRow(String title, String sub) {
         return buildRow(title, sub, true);
     }
 
@@ -1003,7 +1055,7 @@ public class SettingsPageActivity extends BaseWatchActivity {
      * @param foldable 说明文字是否允许「一行省略 → 点开」；动态/数值类说明传 false，
      *                 这样整行都保持可点（点哪儿都触发这一行的动作）。
      */
-    private LinearLayout buildRow(String title, String sub, boolean foldable) {
+    protected LinearLayout buildRow(String title, String sub, boolean foldable) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.VERTICAL);
         row.setPadding(dpToPx(16), dpToPx(7), dpToPx(16), dpToPx(7));
@@ -1045,11 +1097,11 @@ public class SettingsPageActivity extends BaseWatchActivity {
      *       文字本身的宽度（WRAP_CONTENT），行内其余位置仍然点得动。</li>
      * </ul>
      */
-    private TextView makeDescriptionText(String sub) {
+    protected TextView makeDescriptionText(String sub) {
         return makeDescriptionText(sub, true);
     }
 
-    private TextView makeDescriptionText(String sub, boolean foldable) {
+    protected TextView makeDescriptionText(String sub, boolean foldable) {
         String text = sub == null ? "" : sub;
         TextView s = new TextView(this);
         s.setText(text);
@@ -1078,9 +1130,9 @@ public class SettingsPageActivity extends BaseWatchActivity {
      *  各行共享内部常量（省内存省构造），但状态彼此独立（涟漪各自正常）。
      *  之前直接缓存 Drawable 实例 + mutate() 是错的：mutate() 只复制一次，
      *  后续所有行拿到的是同一个对象，涟漪永远只出现在最后设置的行上。 */
-    private android.graphics.drawable.Drawable.ConstantState rowBackgroundState;
+    protected android.graphics.drawable.Drawable.ConstantState rowBackgroundState;
 
-    private android.graphics.drawable.Drawable rippleBackground() {
+    protected android.graphics.drawable.Drawable rippleBackground() {
         if (rowBackgroundState != null) {
             return rowBackgroundState.newDrawable(getResources());
         }

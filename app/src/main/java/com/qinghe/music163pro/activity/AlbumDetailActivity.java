@@ -109,6 +109,33 @@ public class AlbumDetailActivity extends BaseWatchActivity {
         btnAlbumSub.setLayoutParams(subParams);
         btnAlbumSub.setOnClickListener(v -> toggleAlbumSub());
         titleBar.addView(btnAlbumSub);
+
+        // 2026-12-12：随机播放（洗牌整张专辑）—— 放在收藏按钮左侧
+        ImageView btnShuffle = com.qinghe.music163pro.util.ShufflePlay.button(this,
+                () -> new ArrayList<>(displayList));
+        btnShuffle.setId(View.generateViewId());
+        android.widget.RelativeLayout.LayoutParams shuffleParams =
+                new android.widget.RelativeLayout.LayoutParams(px(34), px(34));
+        shuffleParams.addRule(android.widget.RelativeLayout.ALIGN_PARENT_END);
+        shuffleParams.addRule(android.widget.RelativeLayout.CENTER_VERTICAL);
+        btnShuffle.setLayoutParams(shuffleParams);
+        titleBar.addView(btnShuffle);
+        subParams.removeRule(android.widget.RelativeLayout.ALIGN_PARENT_END);
+        subParams.addRule(android.widget.RelativeLayout.LEFT_OF, btnShuffle.getId());
+        btnAlbumSub.setLayoutParams(subParams);
+        // 标题右侧占位跟着加宽（原来是只给收藏按钮让位的 56dp）
+        titleParams.setMargins(0, 0, px(96), 0);
+        tvTitle.setLayoutParams(titleParams);
+        btnShuffle.setOnClickListener(v -> {
+            if (com.qinghe.music163pro.util.ShufflePlay.start(
+                    this, new ArrayList<>(displayList))) {
+                Intent intent = new Intent(this, MainActivity.class);
+                intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                startActivity(intent);
+                finish();
+            }
+        });
         root.addView(titleBar);
 
         // Album info row: cover + name

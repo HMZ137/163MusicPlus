@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  自绘的「按字母查找」图标（2026-12-12）。
+
+  为什么不用现成图标：资源里没有字母表/排序类的矢量图，标题栏里放「按字母查找」
+  五个字又会把标题挤掉，所以这里直接画「A - Z」（粗笔画、圆头、横排），
+  缩到 20dp 左右也认得出。颜色由使用处 setColorFilter / app:tint 控制。
+
+  2026-12-12 第二版：原来是 A 上 Z 下叠放；用户给了 A - Z 横排的参考图，
+  改成横排（viewport 28×20，比方形更贴合这个字形）。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="28dp"
+    android:height="20dp"
+    android:viewportWidth="28"
+    android:viewportHeight="20">
+
+    <!-- A：两条腿 + 中横杠（一笔画） -->
+    <path
+        android:pathData="M6.6,4.2 L3.0,15.8 M6.6,4.2 L10.2,15.8 M4.4,11.4 L8.8,11.4"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="@android:color/transparent" />
+
+    <!-- 中间的分隔短横 -->
+    <path
+        android:pathData="M12.6,11.0 L15.2,11.0"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.2"
+        android:strokeLineCap="round"
+        android:fillColor="@android:color/transparent" />
+
+    <!-- Z：上横 + 斜线 + 下横（一笔画完） -->
+    <path
+        android:pathData="M17.9,4.6 L24.9,4.6 L17.9,15.6 L24.9,15.6"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="@android:color/transparent" />
+</vector>

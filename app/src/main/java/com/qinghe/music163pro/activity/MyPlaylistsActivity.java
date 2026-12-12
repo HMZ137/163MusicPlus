@@ -148,8 +148,8 @@ public class MyPlaylistsActivity extends BaseWatchActivity implements MyPlaylist
         }
         final boolean localPage = page.pageIndex() == MyPlaylistsPageFragment.PAGE_LOCAL;
         final String[] items = localPage
-                ? new String[]{"新建歌单", "导入歌单", "A-Z 字母索引"}
-                : new String[]{"新建歌单", "A-Z 字母索引"};
+                ? new String[]{"新建歌单", "导入歌单", "按字母查找"}
+                : new String[]{"新建歌单", "按字母查找"};
         WatchMenuDialog.show(this, "我的歌单", items, which -> {
             if (which == 0) {
                 page.showCreatePlaylistDialog();

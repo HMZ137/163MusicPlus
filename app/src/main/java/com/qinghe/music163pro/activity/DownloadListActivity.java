@@ -152,20 +152,9 @@ public class DownloadListActivity extends BaseWatchActivity
         // 左侧（返回按钮）避让由 G5 的统一机制自己在标题上处理，这里**不要再加 padding** ——
         // 实测叠加会变成双重缩进：盒子 260px、文字区只剩 166px，标题被截得更短（「本地音…」）。
 
-        // 2026-12-06：参考 M3E 音乐库顶栏——三个常用动作直接露出，其余留在 ☰
-        View btnAz = findViewById(R.id.btn_library_az);
-        if (btnAz != null) {
-            btnAz.setOnClickListener(v -> {
-                if (vpDownloadTabs != null && vpDownloadTabs.getCurrentItem() == 1) {
-                    LocalMusicFragment local = currentLocalMusicFragment();
-                    if (local != null) {
-                        local.showLetterJump();
-                        return;
-                    }
-                }
-                openLetterPicker();
-            });
-        }
+        // 2026-12-12：标题栏的「按字母查找」图标按钮已移除 ——
+        // 「下载」页菜单和「本地」页菜单里都已经有这一项，再露一个按钮就是重复入口。
+        // （跳转本身仍是 openLetterPicker() / LocalMusicFragment.showLetterJump()，由菜单调用。）
 
         // 「整理」：把早期下载固定的 song.mp3 / song.flac 改成「曲名 - 曲师」
         View btnTidy = findViewById(R.id.btn_tidy_downloads);
@@ -439,7 +428,7 @@ public class DownloadListActivity extends BaseWatchActivity
         com.qinghe.music163pro.util.WatchMenuDialog.show(this, getString(R.string.downloads),
                 new String[]{"排序（首字符 A-Z，当前：按" + downloadSortLabel() + "）",
                         "整理文件名（song → 曲名 - 曲师）",
-                        "A-Z 字母跳转",
+                        "按字母查找",
                         "导出音乐（到 Music / 自定义目录）"},
                 which -> {
                     if (which == 0) {

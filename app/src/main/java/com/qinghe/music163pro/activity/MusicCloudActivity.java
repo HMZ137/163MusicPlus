@@ -50,6 +50,23 @@ public class MusicCloudActivity extends BaseWatchActivity {
         // 标题 0dp+weight 在剩余空间居中即可，空间足够不省略。
         // 只有一个功能，直接用刷新图标一步刷新，不再套 ☰ 菜单多点一下
         View btnRefresh = findViewById(R.id.btn_cloud_refresh);
+        // 2026-12-12：随机播放（洗牌当前云盘音乐）
+        View btnShuffle = findViewById(R.id.btn_cloud_shuffle);
+        if (btnShuffle != null) {
+            btnShuffle.setOnClickListener(v -> {
+                ArrayList<Song> playlist = new ArrayList<>();
+                for (CloudItem cloudItem : musicItems) {
+                    playlist.add(cloudItem.toSong());
+                }
+                if (com.qinghe.music163pro.util.ShufflePlay.start(this, playlist)) {
+                    Intent intent = new Intent(this, MainActivity.class);
+                    intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP
+                            | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                    startActivity(intent);
+                    finish();
+                }
+            });
+        }
         if (btnRefresh != null) {
             btnRefresh.setOnClickListener(v -> loadCloudItems());
         }

@@ -99,6 +99,34 @@ titleLp.addRule(android.widget.RelativeLayout.ALIGN_PARENT_START);
         titleBar.addView(tvTitle);
         // G5：标题居左；避让由统一入口按返回按钮占位动态补齐（勿手写像素）
         WatchBackButton.alignTitleStart(this, tvTitle);
+        // 2026-12-12：相似歌曲页给随机播放（相似歌手页没有歌曲队列，不挂）
+        if (!MODE_ARTIST.equals(mode)) {
+            ImageView btnShuffle = com.qinghe.music163pro.util.ShufflePlay.button(this,
+                    () -> new ArrayList<>(songs));
+            android.widget.RelativeLayout.LayoutParams shuffleLp =
+                    new android.widget.RelativeLayout.LayoutParams(px(34), px(34));
+            shuffleLp.addRule(android.widget.RelativeLayout.ALIGN_PARENT_END);
+            shuffleLp.addRule(android.widget.RelativeLayout.CENTER_VERTICAL);
+            btnShuffle.setLayoutParams(shuffleLp);
+            titleBar.addView(btnShuffle);
+            titleLp.setMargins(0, 0, px(40), 0);
+            tvTitle.setLayoutParams(titleLp);
+            btnShuffle.setOnClickListener(v -> {
+                if (songs.isEmpty()) {
+                    com.qinghe.music163pro.util.UiKit.toast(this, "还没有歌曲");
+                    return;
+                }
+                List<Song> playlist = new ArrayList<>(songs);
+                java.util.Collections.shuffle(playlist);
+                String sourceName = targetTitle.isEmpty() ? "相似歌曲" : targetTitle;
+                playerManager.setPlaylistFromSource(playlist, 0, 0L, sourceName,
+                        playlist.size(), "", 0, false);
+                playerManager.setPlayMode(MusicPlayerManager.PlayMode.RANDOM);
+                playerManager.playCurrent();
+                startActivity(new Intent(this, MainActivity.class));
+                finish();
+            });
+        }
         root.addView(titleBar);
 
         // ── 副标题：来自哪首歌 / 哪位歌手 ──

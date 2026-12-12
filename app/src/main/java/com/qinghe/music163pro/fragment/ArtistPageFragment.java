@@ -346,6 +346,32 @@ public abstract class ArtistPageFragment extends Fragment {
         startActivity(intent);
     }
 
+    /**
+     * 随机播放本页歌曲（2026-12-12 统一口径）：洗牌副本 + 切 RANDOM 模式 + 回主界面。
+     *
+     * <p>队列来源信息仍标成「歌手名」，听歌打卡照旧认得这是歌手页起的队列。</p>
+     */
+    public void playShuffled() {
+        if (items.isEmpty()) {
+            Toast.makeText(requireContext(), "这一页还没有歌曲", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Host h = host();
+        String name = h == null || h.getArtistName() == null || h.getArtistName().isEmpty()
+                ? "歌手" : h.getArtistName();
+        List<Song> playlist = new ArrayList<>(items);
+        java.util.Collections.shuffle(playlist);
+        MusicPlayerManager playerManager = MusicPlayerManager.getInstance();
+        playerManager.setPlaylistFromSource(playlist, 0,
+                0L, name, playlist.size(), name, 0, false);
+        playerManager.setPlayMode(MusicPlayerManager.PlayMode.RANDOM);
+        playerManager.playCurrent();
+        Intent intent = new Intent(requireContext(), MainActivity.class);
+        intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        startActivity(intent);
+        requireActivity().finish();
+    }
+
     // ==================== 小工具 ====================
 
     protected final ListView listView() {

@@ -70,10 +70,32 @@ public class HistoryActivity extends BaseWatchActivity {
         android.widget.RelativeLayout.LayoutParams clearParams = new android.widget.RelativeLayout.LayoutParams(
                 android.widget.RelativeLayout.LayoutParams.WRAP_CONTENT,
                 android.widget.RelativeLayout.LayoutParams.WRAP_CONTENT);
-        clearParams.addRule(android.widget.RelativeLayout.ALIGN_PARENT_END);
         clearParams.addRule(android.widget.RelativeLayout.CENTER_VERTICAL);
         btnClear.setLayoutParams(clearParams);
         titleBar.addView(btnClear);
+
+        // 2026-12-12：随机播放（洗牌当前历史列表）—— 图标按钮挂在「清空」左侧
+        final ImageView btnShuffle = com.qinghe.music163pro.util.ShufflePlay.button(this,
+                () -> new ArrayList<>(displayList));
+        btnShuffle.setId(View.generateViewId());
+        android.widget.RelativeLayout.LayoutParams shuffleParams =
+                new android.widget.RelativeLayout.LayoutParams(px(34), px(34));
+        shuffleParams.addRule(android.widget.RelativeLayout.ALIGN_PARENT_END);
+        shuffleParams.addRule(android.widget.RelativeLayout.CENTER_VERTICAL);
+        btnShuffle.setLayoutParams(shuffleParams);
+        titleBar.addView(btnShuffle);
+        clearParams.removeRule(android.widget.RelativeLayout.ALIGN_PARENT_END);
+        clearParams.addRule(android.widget.RelativeLayout.LEFT_OF, btnShuffle.getId());
+        btnClear.setLayoutParams(clearParams);
+        btnShuffle.setOnClickListener(v -> {
+            if (com.qinghe.music163pro.util.ShufflePlay.start(this, new ArrayList<>(displayList))) {
+                Intent intent = new Intent(this, MainActivity.class);
+                intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                startActivity(intent);
+                finish();
+            }
+        });
 
         TextView title = new TextView(this);
         title.setText("历史记录");

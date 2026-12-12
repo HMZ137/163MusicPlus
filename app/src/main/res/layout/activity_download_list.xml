@@ -42,21 +42,8 @@
             android:textSize="@dimen/watch_title_text_size"
             android:textStyle="bold" />
 
-        <TextView
-            android:id="@+id/btn_library_az"
-            android:layout_width="34dp"
-            android:layout_height="34dp"
-            android:background="@drawable/bg_selectable_rounded"
-            android:clickable="true"
-            android:ellipsize="none"
-            android:focusable="true"
-            android:gravity="center"
-            android:singleLine="true"
-            android:text="A-Z"
-            android:textColor="?attr/colorOnSurfaceVariant"
-            android:textSize="10sp"
-            android:textStyle="bold" />
-
+        <!-- 2026-12-12：这里的「按字母查找」图标按钮已删除 ——
+             「下载」页与「本地」页的 ☰ 菜单里都有「按字母查找」，标题栏再放一个属于重复入口。 -->
         <ImageView
             android:id="@+id/btn_tidy_downloads"
             android:layout_width="34dp"

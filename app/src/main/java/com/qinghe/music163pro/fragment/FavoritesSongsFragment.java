@@ -259,6 +259,25 @@ public class FavoritesSongsFragment extends FavoritesPageFragment<Song> {
         requireActivity().finish();
     }
 
+    /** 顶栏「随机播放」（2026-12-12）：洗牌副本进队列，并切到随机模式。 */
+    public void playShuffled() {
+        if (!isViewReady() || items.isEmpty()) {
+            toast("还没有可播放的收藏歌曲");
+            return;
+        }
+        java.util.List<Song> playlist = new java.util.ArrayList<>(items);
+        java.util.Collections.shuffle(playlist);
+        playerManager.setPlaylist(playlist, 0);
+        playerManager.setPlayMode(
+                com.qinghe.music163pro.player.MusicPlayerManager.PlayMode.RANDOM);
+        playerManager.playCurrent();
+        android.content.Intent intent = new android.content.Intent(requireContext(), MainActivity.class);
+        intent.addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
+                | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        startActivity(intent);
+        requireActivity().finish();
+    }
+
     @Override
     protected void onItemClicked(int position, Song song) {
         // 播放队列 = 当前收藏列表（与改造前一致），然后回主界面（播放器页）。

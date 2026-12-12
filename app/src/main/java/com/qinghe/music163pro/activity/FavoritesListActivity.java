@@ -143,10 +143,12 @@ public class FavoritesListActivity extends BaseWatchActivity implements Favorite
         // 378px 的表盘上太挤 —— ▶ 收进菜单第一项，顶栏只留 ☰。
         if (songsTab) {
             actions.add("播放全部");
+            // 2026-12-12：所有歌曲列表统一有随机播放
+            actions.add("随机播放");
         }
         actions.add("刷新收藏");
         if (songsTab) {
-            actions.add("按字母跳转");
+            actions.add("按字母查找");
         }
         WatchMenuDialog.show(this, getString(R.string.favorites),
                 actions.toArray(new String[0]), which -> {
@@ -155,6 +157,10 @@ public class FavoritesListActivity extends BaseWatchActivity implements Favorite
                     if ("播放全部".equals(action)) {
                         if (page instanceof FavoritesSongsFragment) {
                             ((FavoritesSongsFragment) page).playAll();
+                        }
+                    } else if ("随机播放".equals(action)) {
+                        if (page instanceof FavoritesSongsFragment) {
+                            ((FavoritesSongsFragment) page).playShuffled();
                         }
                     } else if ("刷新收藏".equals(action)) {
                         if (page != null) {

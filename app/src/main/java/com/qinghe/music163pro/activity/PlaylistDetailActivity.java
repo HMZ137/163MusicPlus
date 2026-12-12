@@ -630,8 +630,11 @@ public class PlaylistDetailActivity extends BaseWatchActivity {
         actions.add(() -> setSortMode(2));
         labels.add("排序：按专辑");
         actions.add(() -> setSortMode(3));
-        labels.add("A-Z 跳转");
+        labels.add("按字母查找");
         actions.add(this::openLetterPicker);
+        // 2026-12-12：所有歌曲列表统一提供随机播放（放在排序项之后，避免打乱上面的选中高亮下标）
+        labels.add("随机播放");
+        actions.add(this::playShuffled);
         // 任务 6（2026-11-21）：队列里有「下一首播放」时提供清空入口
         com.qinghe.music163pro.player.MusicPlayerManager pm =
                 com.qinghe.music163pro.player.MusicPlayerManager.getInstance();
@@ -671,6 +674,30 @@ public class PlaylistDetailActivity extends BaseWatchActivity {
                         actions.get(which).run();
                     }
                 });
+    }
+
+    /**
+     * 随机播放整份歌单（2026-12-12）。
+     *
+     * <p>队列换成洗牌后的副本，来源信息照旧带上 —— 听歌打卡、队列标题都还认得这是哪个歌单。
+     * 同时切到 RANDOM 模式，后续自动切歌继续随机。</p>
+     */
+    private void playShuffled() {
+        if (displayList.isEmpty()) {
+            com.qinghe.music163pro.util.UiKit.toast(this, "歌单里还没有歌曲");
+            return;
+        }
+        List<Song> shuffled = new ArrayList<>(displayList);
+        java.util.Collections.shuffle(shuffled);
+        playerManager.setPlaylistFromSource(shuffled, 0,
+                playlistId, playlistName, trackCount, creator,
+                creatorUserId, isLikedPlaylist);
+        playerManager.setPlayMode(MusicPlayerManager.PlayMode.RANDOM);
+        playerManager.playCurrent();
+        Intent intent = new Intent(this, MainActivity.class);
+        intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        startActivity(intent);
+        finish();
     }
 
     private void setSortMode(int mode) {

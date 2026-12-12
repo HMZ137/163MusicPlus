@@ -244,12 +244,10 @@ public final class WatchPopup {
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             areaParams.topMargin = dp(10);
             buttonArea.setLayoutParams(areaParams);
-            if (horizontal) {
-                // 水平 LinearLayout 里 Gravity.END 遇到 WRAP_CONTENT 子项时不可靠
-                // （实测「确定」会被右边界裁掉），用一个 weight=1 的空 View 把按钮推到右侧。
-                View spacer = new View(activity);
-                buttonArea.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
-            }
+            // 2026-12-12：横排两按钮改为「等宽均分」，不再用 weight=1 空 View 往右推。
+            // 原来按钮是 WRAP_CONTENT：页面字号调大后（或文案偏长，如「确认导出」）两枚按钮
+            // 的实际宽度之和会超过卡片内宽，右端被卡片裁掉一截 —— 截图实测溢出 ~9px。
+            // 均分后按钮宽度只由卡片决定，文字放不下时靠 autoSize 自行缩小，不会再裁。
             for (int i = 0; i < buttons.size(); i++) {
                 buttonArea.addView(createButton(overlay, buttons.get(i), horizontal, i));
             }
@@ -290,7 +288,10 @@ public final class WatchPopup {
         TextView tv = new TextView(activity);
         tv.setText(description);
         tv.setTextColor(0xB3FFFFFF);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiKit.textCaptionPx(activity));
+        // 2026-12-12：字号与正文（createContent）统一为 body。
+        // 此前 description 用 caption、content 用 body，且一个居左一个居中，
+        // 于是同名位置的说明文字在不同弹窗里大小不一、对齐也不一。
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiKit.textBodyPx(activity));
         tv.setGravity(Gravity.START);   // 与标题一致左对齐
         tv.setPadding(0, 0, 0, dp(4));
         return tv;
@@ -311,8 +312,12 @@ public final class WatchPopup {
         TextView tv = new TextView(activity);
         tv.setText(content);
         tv.setTextColor(0xB3FFFFFF);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiKit.textBodyPx(activity));
-        tv.setGravity(Gravity.CENTER);
+        // 2026-12-12：正文统一居左（原来 content 居中、description 居左，看着像两套弹窗）。
+        // smallContent() 此前只置了个标志、没有任何地方读它，等于没生效 —— 现在真正按
+        // 0.88 缩一档，给「文案偏长的确认框」留余地。
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_PX,
+                Math.round(UiKit.textBodyPx(activity) * (smallContent ? 0.88f : 1f)));
+        tv.setGravity(Gravity.START);
         tv.setPadding(0, 0, 0, dp(8));
         return tv;
     }
@@ -384,16 +389,26 @@ public final class WatchPopup {
         button.setTextColor(btn.style == STYLE_DANGER ? 0xFFCF6679 : UiKit.COLOR_ACCENT);
         button.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiKit.sp(activity, 12f));
         button.setGravity(Gravity.CENTER);
-        button.setPadding(dp(14), dp(8), dp(14), dp(8));
+        button.setSingleLine(true);
+        button.setIncludeFontPadding(false);
+        // 字号可回收：「确认导出」这类四字标签在放大字号 + 等宽按钮里会顶到边，
+        // 允许在 9~12 之间自动缩，而不是被裁掉半个字。
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            button.setAutoSizeTextTypeUniformWithConfiguration(9, 12, 1,
+                    TypedValue.COMPLEX_UNIT_SP);
+        }
+        button.setPadding(dp(10), dp(8), dp(10), dp(8));
         // M3E：弹窗按钮统一胶囊形（tonal 底，两态都带圆角）
         button.setBackgroundResource(R.drawable.bg_btn_dialog);
         button.setClickable(true);
         button.setFocusable(true);
         LinearLayout.LayoutParams lp;
         if (horizontal) {
-            lp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(UiKit.DP_BUTTON_HEIGHT));
-            lp.leftMargin = dp(8);
+            // 等分：weight=1 + 宽度 0，两枚按钮永远填满卡片内宽，不再溢出
+            lp = new LinearLayout.LayoutParams(0, dp(UiKit.DP_BUTTON_HEIGHT), 1f);
+            if (index > 0) {
+                lp.leftMargin = dp(8);
+            }
         } else {
             lp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, dp(UiKit.DP_BUTTON_HEIGHT));

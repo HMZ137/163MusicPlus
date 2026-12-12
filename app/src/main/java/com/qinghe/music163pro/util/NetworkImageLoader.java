@@ -36,8 +36,15 @@ public final class NetworkImageLoader {
     private static final int TARGET_HEIGHT = 180;
     private static final int PRELOAD_BELOW = 3;
     private static final ExecutorService EXECUTOR = Executors.newFixedThreadPool(3);
+    /**
+     * 内存缓存上限：4MB。
+     *
+     * <p>2026-12-12：原来是 {@code min(maxMemory/8, 8MB)}，在这块 860MB 内存的手表上取到 8MB ——
+     * 单张 320×180 的封面约 230KB，8MB 等于常驻 30 多张图，而一屏最多同时需要 5 行。
+     * 手表 Java 堆上限只有 128MB，压到 4MB 够用又不挤占其它缓存。</p>
+     */
     private static final LruCache<String, Bitmap> MEMORY_CACHE =
-            new LruCache<String, Bitmap>((int) Math.min(Runtime.getRuntime().maxMemory() / 8, 8 * 1024 * 1024)) {
+            new LruCache<String, Bitmap>((int) Math.min(Runtime.getRuntime().maxMemory() / 16, 4 * 1024 * 1024)) {
                 @Override
                 protected int sizeOf(String key, Bitmap value) {
                     return value != null ? value.getByteCount() : 0;

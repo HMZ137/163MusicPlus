@@ -173,13 +173,14 @@ public abstract class MyPlaylistsPageFragment extends Fragment {
 
     // ── 数据落地 ────────────────────────────────────────────────────────────
 
-    /** 应用一页数据：清空 → 加排行入口 → 按拼音排序 + 建字母分组 → 刷新 → 回写信息行。 */
+    /** 应用一页数据：清空 → 加排行入口 → 钉住「我喜欢的音乐」 → 按拼音排序 + 建字母分组 → 刷新 → 回写信息行。 */
     protected final void applyItems(List<PlaylistInfo> data) {
         items.clear();
         if (data != null) {
             items.addAll(data);
         }
         insertRankEntry();
+        pinLikedEntry();
         sortAndIndex();
         notifyItemsChanged();
         scrollPending();
@@ -206,12 +207,9 @@ public abstract class MyPlaylistsPageFragment extends Fragment {
         return isAdded() && listView != null;
     }
 
-    /** 真实歌单数（排除排行入口行）。 */
+    /** 真实歌单数（排除排行入口行与钉住的「我喜欢的音乐」）。 */
     protected final int realItemCount() {
-        if (items.isEmpty()) {
-            return 0;
-        }
-        return items.size() - (isRankEntry(items.get(0)) ? 1 : 0);
+        return items.size() - pinnedCount();
     }
 
     /** 从详情页 / 排行页返回后刷新入口行的副标题。 */
@@ -259,6 +257,50 @@ public abstract class MyPlaylistsPageFragment extends Fragment {
         }
     }
 
+    /**
+     * 「我喜欢的音乐」也是固定入口：**钉在「听歌排行」正下方**，不按字母排序。
+     *
+     * <p>2026-12-12 需求：它原来混在歌单里按拼音排（「W」段），找起来要翻半屏；
+     * 现在固定第二行。本地歌单页没有这个歌单，找不到就跳过。</p>
+     */
+    protected final boolean isLikedEntry(PlaylistInfo pl) {
+        return pl != null && !isRankEntry(pl) && pl.isLikedPlaylist();
+    }
+
+    /** 钉住的条目（排行入口 + 我喜欢的音乐）：固定在最前，不参与排序 / 字母分组。 */
+    protected final boolean isPinnedEntry(PlaylistInfo pl) {
+        return isRankEntry(pl) || isLikedEntry(pl);
+    }
+
+    /** 已钉住条目的个数 —— 同时是排序与字母分组的起点、真实歌单数的扣减量。 */
+    private int pinnedCount() {
+        int n = 0;
+        for (int i = 0; i < items.size(); i++) {
+            if (!isPinnedEntry(items.get(i))) {
+                break;
+            }
+            n++;
+        }
+        return n;
+    }
+
+    /** 把「我喜欢的音乐」挪到下标 1（紧跟听歌排行）。 */
+    private void pinLikedEntry() {
+        int found = -1;
+        for (int i = 0; i < items.size(); i++) {
+            if (isLikedEntry(items.get(i))) {
+                found = i;
+                break;
+            }
+        }
+        if (found < 0) {
+            return;
+        }
+        PlaylistInfo liked = items.remove(found);
+        int target = (!items.isEmpty() && isRankEntry(items.get(0))) ? 1 : 0;
+        items.add(Math.min(target, items.size()), liked);
+    }
+
     /** 排行入口行：与普通歌单同样式（音符图标 + 主色），文案为「N 首 · 昵称」。 */
     private void bindRankRow(View row, PlaylistInfo pl) {
         ImageView icon = row.findViewById(R.id.iv_playlist_icon);
@@ -283,11 +325,12 @@ public abstract class MyPlaylistsPageFragment extends Fragment {
 
     /**
      * 按歌单名的拼音首字母排序，并建立「首字母 → 第一项下标」分组。
-     * 排行入口固定在首位、不参与排序；同字母内按中文拼音规则比名称。
+     * 钉住的条目（听歌排行 / 我喜欢的音乐）固定在最前、不参与排序；
+     * 同字母内按中文拼音规则比名称。
      */
     private void sortAndIndex() {
         final Collator collator = Collator.getInstance(Locale.CHINA);
-        final int from = (!items.isEmpty() && isRankEntry(items.get(0))) ? 1 : 0;
+        final int from = pinnedCount();
         if (items.size() - from > 1) {
             Collections.sort(items.subList(from, items.size()), (left, right) -> {
                 char leftInitial = PinyinUtils.initialOfWord(left.getName());
@@ -311,7 +354,7 @@ public abstract class MyPlaylistsPageFragment extends Fragment {
     private void buildLetterGroups() {
         Map<Character, Integer> firstIndex = new LinkedHashMap<>();
         Map<Character, Integer> counts = new LinkedHashMap<>();
-        int from = (!items.isEmpty() && isRankEntry(items.get(0))) ? 1 : 0;
+        int from = pinnedCount();
         for (int i = from; i < items.size(); i++) {
             char initial = PinyinUtils.initialOfWord(items.get(i).getName());
             if (!firstIndex.containsKey(initial)) {

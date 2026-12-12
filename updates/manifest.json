@@ -1,13 +1,13 @@
 {
-  "versionCode": 49,
-  "versionName": "20261209",
-  "apkUrl": "https://gcore.jsdelivr.net/gh/HMZ137/163MusicPlus@main/dist/163MusicPlus-20261209-v49.apk",
+  "versionCode": 52,
+  "versionName": "20261212",
+  "apkUrl": "https://gcore.jsdelivr.net/gh/HMZ137/163MusicPlus@main/dist/163MusicPlus-20261212-v52.apk",
   "mirrors": [
-    "https://testingcf.jsdelivr.net/gh/HMZ137/163MusicPlus@main/dist/163MusicPlus-20261209-v49.apk",
-    "https://github.com/HMZ137/163MusicPlus/releases/download/20261209/163MusicPlus-20261209-v49.apk",
-    "https://gh-proxy.com/https://github.com/HMZ137/163MusicPlus/releases/download/20261209/163MusicPlus-20261209-v49.apk",
-    "https://raw.githubusercontent.com/HMZ137/163MusicPlus/main/dist/163MusicPlus-20261209-v49.apk"
+    "https://testingcf.jsdelivr.net/gh/HMZ137/163MusicPlus@main/dist/163MusicPlus-20261212-v52.apk",
+    "https://github.com/HMZ137/163MusicPlus/releases/download/20261212/163MusicPlus-20261212-v52.apk",
+    "https://gh-proxy.com/https://github.com/HMZ137/163MusicPlus/releases/download/20261212/163MusicPlus-20261212-v52.apk",
+    "https://raw.githubusercontent.com/HMZ137/163MusicPlus/main/dist/163MusicPlus-20261212-v52.apk"
   ],
-  "notes": "1. 大歌单加载加速（>500 首）：曲目详情改为分批并发拉取（3 路），首批 200 首一到就上屏，其余批次后台继续；按「新歌通常在最上面」的口径，首批直接做顶部 diff\n2. 新增歌单曲目本地缓存：再次进入同一个大歌单先用缓存秒开（6 小时新鲜期），网络回来再静默刷新；中途退出也会保留已加载的进度\n3. 列表封面改用服务端缩略图（?param=120y120），大歌单滚动更省流量、解码与内存压力更小\n4. 更多页列表行补上圆角涟漪（此前只有按下变色，没有水波）\n5. 背景设置恢复「页面背景」开关：可让设置页/歌单页等二级页面也铺同一张背景（默认仍是关，不改变现有观感）\n6. 维护性更新：清理历史调试残留文件，列表与弹窗细节校正\n7. 新增「自动保存日推」开关（设置 → 播放与音质 → 播放行为）：开启后每次启动在后台拉一次今日推荐并落快照，历史日推不再因为没打开日推页而断档；历史日推上限由 10 天提到 20 天",
+  "notes": "1. 主界面歌名改为自绘 20fps 跑马灯：播放页静置帧率 65→21fps、渲染线程占用 38%→10%，进后台不再刷进度条（0 帧 / 0% CPU）\n2. 修好标题滚动只剩首帧、两侧渐隐消失两处渲染缺陷；停住时首字与下方分割线左端对齐，开始滚动才渐隐，左沿不再残留半截字\n3. 听歌打卡改走桌面端 clientlog 通道（网易已不统计旧接口），拆 startplay + play 两条上报，最近播放与听歌排行恢复计数\n4. 本地歌曲没有内嵌歌词时自动联网匹配（含「曲名 - 曲师」拆出曲师提高命中率），可在本地音乐设置里关闭\n5. 局域网传歌四个页面按 M3E 重做；传歌网页的「网络」占位改为今日播放净时长，精确到秒\n6. 本地音乐设置迁到一级入口（设置 → 本地音乐）并按次级页规范重写：平铺行、开关与进度同屏，首扫不再重复读标签，扫描范围同时用于响度分析\n7. Cookie 导出改为 AES-256-GCM 加密 + 两步确认；弹窗正文统一居左、字号一致；「数据与工具」更名为「工具与更新」\n8. 账号信息加 60 秒缓存、uid / SEID 缓存限额、封面内存缓存 8MB→4MB；日志改为批量落盘，减少后台 IO",
   "force": false
 }

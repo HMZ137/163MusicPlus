@@ -46,6 +46,14 @@ public final class FeedbackSender {
     private static final int CONNECT_TIMEOUT_MS = 15000;
     private static final int READ_TIMEOUT_MS = 30000;
 
+    // 限流（2026-12-11 需求方）：同一台设备每 24 小时最多成功提交 2 条。
+    private static final String QUOTA_PREFS = "feedback_quota";
+    private static final String KEY_SENT_TIMES = "sent_times";
+    /** 窗口长度：24 小时。 */
+    private static final long WINDOW_MS = 24L * 60L * 60L * 1000L;
+    /** 窗口内允许的条数。 */
+    public static final int MAX_PER_WINDOW = 2;
+
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     public interface Callback {
@@ -59,6 +67,103 @@ public final class FeedbackSender {
     /** 是否已配置反馈端点。 */
     public static boolean isConfigured() {
         return ENDPOINT != null && !ENDPOINT.trim().isEmpty();
+    }
+
+    // ==================== 提交限流（每 24 小时最多 2 条） ====================
+
+    /**
+     * 最近 24 小时内**成功**提交的条数（滑动窗口）。
+     *
+     * <p>只统计成功的那次：网络失败不占额度，避免用户在弱网下被自己「用光次数」。</p>
+     */
+    public static int recentCount(Context context) {
+        long now = System.currentTimeMillis();
+        long[] times = loadTimes(context);
+        int count = 0;
+        for (long t : times) {
+            if (now - t < WINDOW_MS) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /** 当前窗口还可提交几条。 */
+    public static int remaining(Context context) {
+        return Math.max(0, MAX_PER_WINDOW - recentCount(context));
+    }
+
+    /** 额度用完后，下一条要等多久（毫秒）；尚有余量返回 0。 */
+    public static long waitMs(Context context) {
+        long now = System.currentTimeMillis();
+        long[] times = loadTimes(context);
+        int count = 0;
+        long oldestInWindow = 0;
+        for (long t : times) {
+            if (now - t < WINDOW_MS) {
+                count++;
+                if (oldestInWindow == 0 || t < oldestInWindow) {
+                    oldestInWindow = t;
+                }
+            }
+        }
+        if (count < MAX_PER_WINDOW) {
+            return 0;
+        }
+        return Math.max(0, WINDOW_MS - (now - oldestInWindow));
+    }
+
+    /** 久等的文字形式，如「约 3 小时后」。 */
+    public static String waitText(Context context) {
+        long ms = waitMs(context);
+        if (ms <= 0) {
+            return "";
+        }
+        long minutes = ms / 60000L;
+        if (minutes < 60) {
+            return "约 " + Math.max(1, minutes) + " 分钟后";
+        }
+        long hours = (minutes + 59) / 60;
+        return "约 " + hours + " 小时后";
+    }
+
+    /** 记录一次成功提交（失败不要调用）。 */
+    public static void recordSent(Context context) {
+        long now = System.currentTimeMillis();
+        long[] times = loadTimes(context);
+        StringBuilder sb = new StringBuilder(String.valueOf(now));
+        for (long t : times) {
+            if (now - t < WINDOW_MS) {
+                sb.append(',').append(t);
+            }
+        }
+        context.getApplicationContext()
+                .getSharedPreferences(QUOTA_PREFS, Context.MODE_PRIVATE)
+                .edit().putString(KEY_SENT_TIMES, sb.toString()).apply();
+    }
+
+    private static long[] loadTimes(Context context) {
+        String raw = context.getApplicationContext()
+                .getSharedPreferences(QUOTA_PREFS, Context.MODE_PRIVATE)
+                .getString(KEY_SENT_TIMES, "");
+        if (raw == null || raw.trim().isEmpty()) {
+            return new long[0];
+        }
+        String[] parts = raw.split(",");
+        long[] out = new long[parts.length];
+        int n = 0;
+        for (String part : parts) {
+            try {
+                out[n++] = Long.parseLong(part.trim());
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        if (n == out.length) {
+            return out;
+        }
+        long[] trimmed = new long[n];
+        System.arraycopy(out, 0, trimmed, 0, n);
+        return trimmed;
     }
 
     /**
@@ -108,6 +213,7 @@ public final class FeedbackSender {
                 int code = conn.getResponseCode();
                 MusicLog.i(TAG, "反馈提交 HTTP " + code);
                 if (code >= 200 && code < 300) {
+                    recordSent(appContext);
                     MAIN.post(callback::onSuccess);
                 } else {
                     // 把服务端错误体记下来，便于定位字段/格式问题
