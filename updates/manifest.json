@@ -3,9 +3,10 @@
   "versionName": "20261212",
   "apkUrl": "https://gcore.jsdelivr.net/gh/HMZ137/163MusicPlus@main/dist/163MusicPlus-20261212-v52.apk",
   "mirrors": [
+    "https://jsdelivr.b-cdn.net/gh/HMZ137/163MusicPlus@main/dist/163MusicPlus-20261212-v52.apk",
+    "https://gcore.jsdelivr.net/gh/HMZ137/163MusicPlus@main/dist/163MusicPlus-20261212-v52.apk",
     "https://testingcf.jsdelivr.net/gh/HMZ137/163MusicPlus@main/dist/163MusicPlus-20261212-v52.apk",
-    "https://github.com/HMZ137/163MusicPlus/releases/download/20261212/163MusicPlus-20261212-v52.apk",
-    "https://gh-proxy.com/https://github.com/HMZ137/163MusicPlus/releases/download/20261212/163MusicPlus-20261212-v52.apk",
+    "https://ghfast.top/https://raw.githubusercontent.com/HMZ137/163MusicPlus/main/dist/163MusicPlus-20261212-v52.apk",
     "https://raw.githubusercontent.com/HMZ137/163MusicPlus/main/dist/163MusicPlus-20261212-v52.apk"
   ],
   "notes": "1. 主界面歌名改为自绘 20fps 跑马灯：播放页静置帧率 65→21fps、渲染线程占用 38%→10%，进后台不再刷进度条（0 帧 / 0% CPU）\n2. 修好标题滚动只剩首帧、两侧渐隐消失两处渲染缺陷；停住时首字与下方分割线左端对齐，开始滚动才渐隐，左沿不再残留半截字\n3. 听歌打卡改走桌面端 clientlog 通道（网易已不统计旧接口），拆 startplay + play 两条上报，最近播放与听歌排行恢复计数\n4. 本地歌曲没有内嵌歌词时自动联网匹配（含「曲名 - 曲师」拆出曲师提高命中率），可在本地音乐设置里关闭\n5. 局域网传歌四个页面按 M3E 重做；传歌网页的「网络」占位改为今日播放净时长，精确到秒\n6. 本地音乐设置迁到一级入口（设置 → 本地音乐）并按次级页规范重写：平铺行、开关与进度同屏，首扫不再重复读标签，扫描范围同时用于响度分析\n7. Cookie 导出改为 AES-256-GCM 加密 + 两步确认；弹窗正文统一居左、字号一致；「数据与工具」更名为「工具与更新」\n8. 账号信息加 60 秒缓存、uid / SEID 缓存限额、封面内存缓存 8MB→4MB；日志改为批量落盘，减少后台 IO",
