@@ -7,6 +7,11 @@
     "https://gcore.jsdelivr.net/gh/HMZ137/163MusicPlus@main/dist/163MusicPlus-20261219-v53.apk",
     "https://testingcf.jsdelivr.net/gh/HMZ137/163MusicPlus@main/dist/163MusicPlus-20261219-v53.apk",
     "https://ghfast.top/https://raw.githubusercontent.com/HMZ137/163MusicPlus/main/dist/163MusicPlus-20261219-v53.apk",
+    "https://gh-proxy.com/https://raw.githubusercontent.com/HMZ137/163MusicPlus/main/dist/163MusicPlus-20261219-v53.apk",
+    "https://cdn.jsdelivr.net/gh/HMZ137/163MusicPlus@main/dist/163MusicPlus-20261219-v53.apk",
+    "https://fastly.jsdelivr.net/gh/HMZ137/163MusicPlus@main/dist/163MusicPlus-20261219-v53.apk",
+    "https://quantil.jsdelivr.net/gh/HMZ137/163MusicPlus@main/dist/163MusicPlus-20261219-v53.apk",
+    "https://ghproxy.net/https://raw.githubusercontent.com/HMZ137/163MusicPlus/main/dist/163MusicPlus-20261219-v53.apk",
     "https://raw.githubusercontent.com/HMZ137/163MusicPlus/main/dist/163MusicPlus-20261219-v53.apk"
   ],
   "notes": "1. 新增消息中心：私信会话与聊天窗口（发文字、气泡、时间分隔）、通知/评论/@我，未读红点；私信里的歌曲/歌单卡片可直接点开\n2. 新增用户主页：从消息中心头像或私聊标题旁图标进入，看等级、累计听歌、签名、创建/收藏歌单（可进歌单），一键发私信\n3. 搜索新增「用户」结果页（单曲/歌单/MV/用户 左右滑动切换）；首次搜索弹窗提示\n4. 修复私信偶发发送两遍（回车双触发 + 发送中防重）\n5. 播放提速：播放地址缓存 10 分钟 + 自动预取下一首，手动切歌/播完自动下一首不再空等 1-2 秒\n6. 启动图标换新：青紫粉渐变底 + 网易云白色 logo\n7. 局域网传歌四页统一 M3E 重构（背景设置页完全重写、四页标题栏统一、整页可滚动）\n8. 弹窗文案字号统一为标题字号，长弹窗内容可滚动",
