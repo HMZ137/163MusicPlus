@@ -293,6 +293,58 @@ public final class MessageApiHelper {
         });
     }
 
+    // ==================== 用户主页（他人资料） ====================
+
+    /** 他人用户主页资料（/api/v1/user/detail/{uid}）。 */
+    public static final class UserProfile {
+        public long userId;
+        public String nickname = "";
+        public String avatarUrl = "";
+        public String signature = "";
+        public int level;
+        /** 累计听歌数（首）。 */
+        public long listenSongs;
+        public int follows;
+        public int followeds;
+        public int playlistCount;
+        public boolean followed;
+    }
+
+    /**
+     * 用户主页资料（weapi /api/v1/user/detail/{uid}）。
+     *
+     * <p>uid 走路径参数；实测 /weapi/ 前缀下路径参数可用（不像 query 会被丢）。
+     * 返回 profile（nickname/avatarUrl/signature/follows/followeds/followed…）
+     * + 顶层 level / listenSongs。</p>
+     */
+    public static void getUserProfile(final String cookie, final long targetUserId,
+                                      final Callback<UserProfile> callback) {
+        IO.execute(() -> {
+            try {
+                JSONObject body = new JSONObject();
+                body.put("csrf_token", csrf(cookie));
+                JSONObject j = req("/api/v1/user/detail/" + targetUserId, body.toString(), cookie);
+                UserProfile up = new UserProfile();
+                up.userId = targetUserId;
+                JSONObject p = j.optJSONObject("profile");
+                if (p != null) {
+                    up.nickname = p.optString("nickname", "");
+                    up.avatarUrl = p.optString("avatarUrl", "");
+                    up.signature = p.optString("signature", "");
+                    up.follows = p.optInt("follows", 0);
+                    up.followeds = p.optInt("followeds", 0);
+                    up.playlistCount = p.optInt("playlistCount", 0);
+                    up.followed = p.optBoolean("followed", false);
+                }
+                up.level = j.optInt("level", 0);
+                up.listenSongs = j.optLong("listenSongs", 0);
+                postResult(callback, up);
+            } catch (Exception e) {
+                postError(callback, friendly(e));
+            }
+        });
+    }
+
     // ==================== 发送文字私信 ====================
 
     public static void sendText(final String cookie, final long targetUserId,

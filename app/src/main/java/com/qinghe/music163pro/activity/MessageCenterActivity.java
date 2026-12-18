@@ -350,7 +350,16 @@ public class MessageCenterActivity extends BaseWatchActivity {
         row.setClickable(true);
         row.setFocusable(true);
 
-        row.addView(MessageUi.avatar(this, c.nickname, c.userId, c.avatarUrl, 34));
+        // 2026-12-19：点头像查看用户主页（整行点击仍是进私聊）
+        View avatarView = MessageUi.avatar(this, c.nickname, c.userId, c.avatarUrl, 34);
+        avatarView.setOnClickListener(v -> {
+            Intent it = new Intent(this, UserProfileActivity.class);
+            it.putExtra("user_id", c.userId);
+            it.putExtra("nickname", c.nickname);
+            it.putExtra("avatar_url", c.avatarUrl);
+            startActivity(it);
+        });
+        row.addView(avatarView);
 
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);

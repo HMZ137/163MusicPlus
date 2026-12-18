@@ -2,6 +2,7 @@ package com.qinghe.music163pro.activity;
 
 import android.content.res.ColorStateList;
 import android.graphics.drawable.GradientDrawable;
+import android.content.Intent;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.util.TypedValue;
@@ -54,6 +55,8 @@ public class PrivateChatActivity extends BaseWatchActivity {
     private MaterialButton btnSend;
     private View loadOlderView;
     private boolean loading = false;
+    /** 2026-12-19：发送中锁 —— 防键盘回车/按钮连点把同一条私信发两遍。 */
+    private boolean sending = false;
 
     /** 按「旧 → 新」存放。 */
     private final List<MessageApiHelper.ChatMessage> messages = new ArrayList<>();
@@ -86,7 +89,18 @@ public class PrivateChatActivity extends BaseWatchActivity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(getResources().getColor(R.color.bg_dark));
 
-        root.addView(BilibiliUi.titleRow(this, peerNickname));
+        // 2026-12-19：点标题进对方用户主页（好友的资料 & 再次发起私信）
+        View titleView = BilibiliUi.titleRow(this, peerNickname);
+        if (peerId > 0) {
+            titleView.setOnClickListener(v -> {
+                Intent it = new Intent(this, UserProfileActivity.class);
+                it.putExtra("user_id", peerId);
+                it.putExtra("nickname", peerNickname);
+                it.putExtra("avatar_url", peerAvatar);
+                startActivity(it);
+            });
+        }
+        root.addView(titleView);
 
         scrollView = new ScrollView(this);
         scrollView.setFillViewport(true);
@@ -127,7 +141,11 @@ public class PrivateChatActivity extends BaseWatchActivity {
         etInput.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_SEND
                     || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER)) {
-                sendText();
+                // 硬件回车会分别回调 ACTION_DOWN / ACTION_UP 两次，只认 DOWN，
+                // 否则一次回车打两条；另有 sending 锁兜底。
+                if (event == null || event.getAction() == KeyEvent.ACTION_DOWN) {
+                    sendText();
+                }
                 return true;
             }
             return false;
@@ -279,10 +297,15 @@ public class PrivateChatActivity extends BaseWatchActivity {
             UiKit.toast(this, "请先登录网易云账号");
             return;
         }
+        if (sending) {
+            return;
+        }
+        sending = true;
         btnSend.setEnabled(false);
         MessageApiHelper.sendText(cookie, peerId, text, new MessageApiHelper.Callback<Boolean>() {
             @Override
             public void onResult(Boolean data) {
+                sending = false;
                 btnSend.setEnabled(true);
                 etInput.setText("");
                 reloadLatest();
@@ -290,6 +313,7 @@ public class PrivateChatActivity extends BaseWatchActivity {
 
             @Override
             public void onError(String message) {
+                sending = false;
                 btnSend.setEnabled(true);
                 UiKit.toast(PrivateChatActivity.this, "发送失败：" + message);
             }
