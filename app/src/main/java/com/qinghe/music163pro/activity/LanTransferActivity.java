@@ -85,25 +85,16 @@ public class LanTransferActivity extends BaseWatchActivity {
         scroll.addView(root);
         setContentView(scroll);
 
-        // 标题栏：预留浮动返回按钮的占位，标题由 G5 统一居左
-        RelativeLayout titleBar = new RelativeLayout(this);
-        titleBar.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        WatchBackButton.applyTitleBarInset(this, titleBar);
-
+        // 2026-12-19：标题栏统一为设置页同款（15sp + applyTitleBarInset 直接作用在 TextView，高度撑到返回键底边）。
+        // 原来 watch_title_text_size 大标题 + RelativeLayout 容器占位不足，首个分组标题会被浮动返回键压住。
         TextView title = new TextView(this);
         title.setText("局域网传歌");
         title.setTextColor(ThemeManager.onSurface(this));
-        title.setTextSize(TypedValue.COMPLEX_UNIT_PX,
-                getResources().getDimensionPixelSize(R.dimen.watch_title_text_size));
-        title.setTypeface(null, Typeface.BOLD);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         title.setGravity(Gravity.CENTER);
-        title.setLayoutParams(new RelativeLayout.LayoutParams(
-                RelativeLayout.LayoutParams.MATCH_PARENT,
-                RelativeLayout.LayoutParams.WRAP_CONTENT));
-        titleBar.addView(title);
-        root.addView(titleBar);
-        WatchBackButton.alignTitleStart(this, title);
+        title.setPadding(0, M3Ui.px(this, 6), 0, M3Ui.px(this, 10));
+        root.addView(title);
+        WatchBackButton.applyTitleBarInset(this, title);
 
         // ── 组 1：服务（状态 + 地址 + 主按钮） ──
         LinearLayout serviceCard = M3Ui.section(root, "服务");

@@ -212,26 +212,47 @@ public final class WatchPopup {
         card.setLayoutParams(cardParams);
         card.setClickable(true);
 
+        // 2026-12-19：内容区统一套进 ScrollView —— 弹窗内容长时可纵向滚动，按钮固定在底部
+        final android.widget.ScrollView contentScroll = new android.widget.ScrollView(activity);
+        contentScroll.setVerticalScrollBarEnabled(false);
+        contentScroll.setOverScrollMode(android.view.View.OVER_SCROLL_NEVER);
+        final LinearLayout contentBox = new LinearLayout(activity);
+        contentBox.setOrientation(LinearLayout.VERTICAL);
+        contentScroll.addView(contentBox);
+
         boolean hasHeader = !TextUtils.isEmpty(title) || !TextUtils.isEmpty(description);
         if (!TextUtils.isEmpty(title)) {
-            card.addView(createTitle());
+            contentBox.addView(createTitle());
         }
         if (!TextUtils.isEmpty(description)) {
-            card.addView(createDescription());
+            contentBox.addView(createDescription());
         }
         boolean hasBody = !TextUtils.isEmpty(content) || withInput || withCheckbox;
         if (hasHeader && hasBody) {
-            card.addView(createDivider());
+            contentBox.addView(createDivider());
         }
         if (!TextUtils.isEmpty(content)) {
-            card.addView(createContent());
+            contentBox.addView(createContent());
         }
         if (withInput) {
-            card.addView(createInputRow());
+            contentBox.addView(createInputRow());
         }
         if (withCheckbox) {
-            card.addView(createCheckboxRow());
+            contentBox.addView(createCheckboxRow());
         }
+        card.addView(contentScroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        // 内容超过屏高 58% 时限高（此时才出现滚动；短弹窗保持 wrap 无多余空白）
+        contentScroll.post(() -> {
+            if (activity == null || activity.isFinishing()) {
+                return;
+            }
+            int maxH = (int) (activity.getResources().getDisplayMetrics().heightPixels * 0.58f);
+            if (contentBox.getHeight() > maxH) {
+                contentScroll.getLayoutParams().height = maxH;
+                contentScroll.setLayoutParams(contentScroll.getLayoutParams());
+            }
+        });
 
         // 底部按钮：2 个横排（参考图形态），>=3 个竖排（手表窄屏）
         if (!buttons.isEmpty()) {
@@ -288,10 +309,8 @@ public final class WatchPopup {
         TextView tv = new TextView(activity);
         tv.setText(description);
         tv.setTextColor(0xB3FFFFFF);
-        // 2026-12-12：字号与正文（createContent）统一为 body。
-        // 此前 description 用 caption、content 用 body，且一个居左一个居中，
-        // 于是同名位置的说明文字在不同弹窗里大小不一、对齐也不一。
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiKit.textBodyPx(activity));
+        // 2026-12-19：所有弹窗字号统一为「弹窗标题字号」（12sp，与 createTitle 一致）。
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiKit.sp(activity, 12f));
         tv.setGravity(Gravity.START);   // 与标题一致左对齐
         tv.setPadding(0, 0, 0, dp(4));
         return tv;
@@ -315,8 +334,8 @@ public final class WatchPopup {
         // 2026-12-12：正文统一居左（原来 content 居中、description 居左，看着像两套弹窗）。
         // smallContent() 此前只置了个标志、没有任何地方读它，等于没生效 —— 现在真正按
         // 0.88 缩一档，给「文案偏长的确认框」留余地。
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_PX,
-                Math.round(UiKit.textBodyPx(activity) * (smallContent ? 0.88f : 1f)));
+        // 2026-12-19：统一为弹窗标题字号（不再区分 smallContent 的 0.88 缩放）
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiKit.sp(activity, 12f));
         tv.setGravity(Gravity.START);
         tv.setPadding(0, 0, 0, dp(8));
         return tv;
@@ -339,7 +358,7 @@ public final class WatchPopup {
         input.setInputType(InputType.TYPE_CLASS_TEXT);
         input.setTextColor(0xFFFFFFFF);
         input.setHintTextColor(0x80FFFFFF);
-        input.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiKit.textBodyPx(activity));
+        input.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiKit.sp(activity, 12f));
         // 参考图（浮窗2）：输入区只有一条下划线，没有圆角色块
         input.setPadding(dp(2), dp(8), dp(2), dp(8));
         input.setBackgroundResource(R.drawable.bg_search_box);   // M3E：填充式输入框
@@ -372,7 +391,7 @@ public final class WatchPopup {
         checkbox.setText(checkboxText);
         checkbox.setChecked(checkboxChecked);
         checkbox.setTextColor(0xB3FFFFFF);
-        checkbox.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiKit.textSubPx(activity));
+        checkbox.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiKit.sp(activity, 12f));
         checkbox.setButtonTintList(android.content.res.ColorStateList.valueOf(UiKit.COLOR_ACCENT));
         checkbox.setPadding(0, 0, 0, 0);
         row.addView(checkbox, new LinearLayout.LayoutParams(
