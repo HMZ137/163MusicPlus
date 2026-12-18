@@ -12,6 +12,7 @@ import android.view.inputmethod.EditorInfo;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -89,18 +90,38 @@ public class PrivateChatActivity extends BaseWatchActivity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(getResources().getColor(R.color.bg_dark));
 
-        // 2026-12-19：点标题进对方用户主页（好友的资料 & 再次发起私信）
-        View titleView = BilibiliUi.titleRow(this, peerNickname);
+        // 2026-12-19：标题行右侧加「主页」按钮进对方用户主页（标题本身不再可点）
+        FrameLayout topBar = new FrameLayout(this);
+        topBar.addView(BilibiliUi.titleRow(this, peerNickname),
+                new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
         if (peerId > 0) {
-            titleView.setOnClickListener(v -> {
+            // 2026-12-19：右侧「主页」文字按钮改为 ic_person 图标圆钮
+            ImageView btnProfile = new ImageView(this);
+            btnProfile.setImageResource(R.drawable.ic_person);
+            btnProfile.setColorFilter(ThemeManager.onSurface(this));
+            GradientDrawable pbg = new GradientDrawable();
+            pbg.setShape(GradientDrawable.OVAL);
+            pbg.setColor(0x22FFFFFF);
+            btnProfile.setBackground(pbg);
+            btnProfile.setPadding(BilibiliUi.px(this, 4), BilibiliUi.px(this, 4),
+                    BilibiliUi.px(this, 4), BilibiliUi.px(this, 4));
+            btnProfile.setContentDescription("查看用户主页");
+            btnProfile.setClickable(true);
+            FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(
+                    BilibiliUi.px(this, 32), BilibiliUi.px(this, 32));
+            plp.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
+            plp.setMarginEnd(BilibiliUi.px(this, 10));
+            btnProfile.setOnClickListener(v -> {
                 Intent it = new Intent(this, UserProfileActivity.class);
                 it.putExtra("user_id", peerId);
                 it.putExtra("nickname", peerNickname);
                 it.putExtra("avatar_url", peerAvatar);
                 startActivity(it);
             });
+            topBar.addView(btnProfile, plp);
         }
-        root.addView(titleView);
+        root.addView(topBar);
 
         scrollView = new ScrollView(this);
         scrollView.setFillViewport(true);

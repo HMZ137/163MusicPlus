@@ -9,6 +9,7 @@ import com.qinghe.music163pro.model.CloudItem;
 import com.qinghe.music163pro.model.MvInfo;
 import com.qinghe.music163pro.model.PlaylistInfo;
 import com.qinghe.music163pro.model.Song;
+import com.qinghe.music163pro.model.UserInfo;
 import com.qinghe.music163pro.model.SoundInfo;
 import com.qinghe.music163pro.util.MusicLog;
 
@@ -659,6 +660,63 @@ public class MusicApiHelper {
         });
     }
 
+    // ==================== Search Users ====================
+
+    public interface SearchUserCallback {
+        void onResult(List<UserInfo> users);
+
+        void onError(String message);
+    }
+
+    /**
+     * 搜索用户（cloudsearch type=1002，2026-12-19）。
+     * 结果在 result.userprofiles；点击进 UserProfileActivity。
+     */
+    public static void searchUsers(String keyword, int offset, String cookie,
+                                   SearchUserCallback callback) {
+        executor.execute(() -> {
+            try {
+                MusicLog.op(TAG, "搜索用户", "keyword=" + keyword + " offset=" + offset);
+                JSONObject data = new JSONObject();
+                data.put("s", keyword);
+                data.put("type", 1002);   // 1002 = user
+                data.put("limit", 20);
+                data.put("offset", offset);
+                data.put("total", true);
+                data.put("csrf_token", extractCsrfToken(cookie));
+                data.put("t", 1000 + new java.util.Random().nextInt(9000));
+
+                String response = weapiPost("/api/cloudsearch/pc", data.toString(), cookie);
+                JSONObject json = new JSONObject(response);
+                List<UserInfo> users = new ArrayList<>();
+                JSONObject result = json.optJSONObject("result");
+                if (result != null) {
+                    JSONArray arr = result.optJSONArray("userprofiles");
+                    if (arr != null) {
+                        for (int i = 0; i < arr.length(); i++) {
+                            JSONObject u = arr.optJSONObject(i);
+                            if (u == null) {
+                                continue;
+                            }
+                            UserInfo ui = new UserInfo();
+                            ui.setUserId(u.optLong("userId", 0));
+                            ui.setNickname(u.optString("nickname", ""));
+                            ui.setAvatarUrl(u.optString("avatarUrl", ""));
+                            ui.setSignature(u.optString("signature", ""));
+                            ui.setFollowed(u.optBoolean("followed", false));
+                            users.add(ui);
+                        }
+                    }
+                }
+                mainHandler.post(() -> callback.onResult(users));
+            } catch (Exception e) {
+                MusicLog.w(TAG, "搜索用户失败", e);
+                mainHandler.post(() -> callback.onError(
+                        e.getMessage() != null ? e.getMessage() : "未知错误"));
+            }
+        });
+    }
+
     // ==================== S2：Search Albums / Sounds ====================
 
     /**
@@ -871,11 +929,23 @@ public class MusicApiHelper {
      * Returns all playlists (created + subscribed).
      */
     public static void getUserPlaylists(String cookie, UserPlaylistsCallback callback) {
+        long uid = extractUidFromCookie(cookie);
+        if (uid <= 0) {
+            mainHandler.post(() -> callback.onError("请先登录"));
+            return;
+        }
+        getUserPlaylists(uid, cookie, callback);
+    }
+
+    /**
+     * 查指定用户的歌单（2026-12-19：他人用户主页用）。
+     * 返回创建 + 收藏的全部歌单，用 {@link PlaylistInfo#getUserId()} / {@link PlaylistInfo#isSubscribed()} 区分。
+     */
+    public static void getUserPlaylists(long uid, String cookie, UserPlaylistsCallback callback) {
         executor.execute(() -> {
             try {
-                long uid = extractUidFromCookie(cookie);
                 if (uid <= 0) {
-                    mainHandler.post(() -> callback.onError("请先登录"));
+                    mainHandler.post(() -> callback.onError("用户信息缺失"));
                     return;
                 }
                 MusicLog.op(TAG, "获取用户歌单", "uid=" + uid);

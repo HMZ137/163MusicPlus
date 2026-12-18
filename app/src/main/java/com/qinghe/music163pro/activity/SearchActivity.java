@@ -24,6 +24,7 @@ import com.qinghe.music163pro.fragment.SearchListFragment;
 import com.qinghe.music163pro.fragment.SearchMvsFragment;
 import com.qinghe.music163pro.fragment.SearchPlaylistsFragment;
 import com.qinghe.music163pro.fragment.SearchSongsFragment;
+import com.qinghe.music163pro.fragment.SearchUsersFragment;
 import com.qinghe.music163pro.player.MusicPlayerManager;
 import com.qinghe.music163pro.util.NetworkImageLoader;
 import com.qinghe.music163pro.util.WatchConfirmDialog;
@@ -63,9 +64,10 @@ public class SearchActivity extends BaseWatchActivity implements SearchListFragm
     private static final int TAB_SONGS = 0;
     private static final int TAB_PLAYLISTS = 1;
     private static final int TAB_MVS = 2;
+    private static final int TAB_USERS = 3;
 
     /** 信息行里的结果页名字，下标与 ViewPager2 的页一一对应。 */
-    private static final String[] PAGE_NAMES = {"单曲", "歌单", "MV"};
+    private static final String[] PAGE_NAMES = {"单曲", "歌单", "MV", "用户"};
 
     private EditText etSearch;
     private ListView lvHistory;
@@ -243,6 +245,8 @@ public class SearchActivity extends BaseWatchActivity implements SearchListFragm
                     return new SearchPlaylistsFragment();
                 case TAB_MVS:
                     return new SearchMvsFragment();
+                case TAB_USERS:
+                    return new SearchUsersFragment();
                 case TAB_SONGS:
                 default:
                     return new SearchSongsFragment();
@@ -251,7 +255,7 @@ public class SearchActivity extends BaseWatchActivity implements SearchListFragm
 
         @Override
         public int getItemCount() {
-            return 3;
+            return PAGE_NAMES.length;
         }
     }
 
@@ -344,6 +348,17 @@ public class SearchActivity extends BaseWatchActivity implements SearchListFragm
     // 去 Tab 后不再有标签按钮，结果页靠左右滑切换；当前页信息由信息行显示。
     // 注意：currentTab 仍保留 —— 点搜索时把结果区复位到上次看的那一页（改造前同款行为）。
 
+    /** 2026-12-19：第一次搜索时弹一次「左右滑动切换结果类型」提示（主题色弹窗）。 */
+    private void maybeShowSwipeTip() {
+        if (prefs.getBoolean("search_swipe_tip_shown_v2", false)) {
+            return;
+        }
+        prefs.edit().putBoolean("search_swipe_tip_shown_v2", true).apply();
+        com.qinghe.music163pro.util.WatchConfirmDialog.show(this, "切换结果类型",
+                "搜索结果分成单曲、歌单、MV、用户四类，左右滑动即可切换",
+                () -> { }, null);
+    }
+
     private void doSearch() {
         String keyword = etSearch.getText().toString().trim();
         if (keyword.isEmpty()) {
@@ -378,6 +393,7 @@ public class SearchActivity extends BaseWatchActivity implements SearchListFragm
 
         currentKeyword = keyword;
         addToSearchHistory(keyword);
+        maybeShowSwipeTip();
 
         tvSearchInfo.setVisibility(View.VISIBLE);
         vpSearchTabs.setVisibility(View.VISIBLE);
