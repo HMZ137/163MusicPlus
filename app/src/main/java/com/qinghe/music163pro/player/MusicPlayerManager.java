@@ -1474,6 +1474,16 @@ public class MusicPlayerManager {
             preferredQuality = prefs.getString("preferred_quality", "exhigh");
         }
         String qualityForLambda = preferredQuality;
+
+        // 2026-12-19：命中「下一首预取 / 刚播过」的 URL 缓存就直接播 ——
+        // 播完自动切下一首不必再等一次 eapi 取链（0.5-2s）。
+        String cachedUrl = getCachedSongUrl(song.getId(), qualityForLambda);
+        if (cachedUrl != null) {
+            errorRetrySongId = -1;
+            finishPlay(song, cachedUrl, false);
+            return;
+        }
+
         MusicApiHelper.getSongUrlInfo(song.getId(), cookie, qualityForLambda,
                 new MusicApiHelper.SongUrlInfoCallback() {
             @Override
@@ -1493,6 +1503,8 @@ public class MusicPlayerManager {
 
             @Override
             public void onError(String message) {
+                // 2026-12-19：取链失败 → 清掉这首歌的 URL 缓存，避免下次又命中坏地址
+                evictCachedSongUrl(song.getId());
                 if (!hasActiveNetwork()) {
                     if (callback != null) {
                         mainHandler.post(() -> callback.onError(
@@ -1522,6 +1534,168 @@ public class MusicPlayerManager {
                 }
             }
         });
+    }
+
+    // ==================== 2026-12-19：播放 URL 缓存 + 下一首预取 ====================
+
+    /** 已解析 URL 的缓存 TTL（网易云播放地址有时效，保守 10 分钟）。 */
+    private static final long URL_CACHE_TTL_MS = 10 * 60 * 1000L;
+
+    private static final class UrlCacheEntry {
+        final String url;
+        final String quality;
+        final long expireAt;
+
+        UrlCacheEntry(String url, String quality, long expireAt) {
+            this.url = url;
+            this.quality = quality;
+            this.expireAt = expireAt;
+        }
+    }
+
+    /** songId → 已解析 URL。主线程读写（MusicApiHelper 回调都 post 到主线程）。LRU 上限 24 条。 */
+    private final java.util.Map<Long, UrlCacheEntry> urlCache =
+            new java.util.LinkedHashMap<Long, UrlCacheEntry>() {
+                @Override
+                protected boolean removeEldestEntry(java.util.Map.Entry<Long, UrlCacheEntry> eldest) {
+                    return size() > 24;
+                }
+            };
+
+    /** 正在预取的下一首 id（-1 = 空闲）。 */
+    private volatile long prefetchingSongId = -1L;
+
+    private String currentPreferredQuality() {
+        String q = "exhigh";
+        if (appContext != null) {
+            q = appContext.getSharedPreferences("music163_settings",
+                    Context.MODE_PRIVATE).getString("preferred_quality", "exhigh");
+        }
+        return q;
+    }
+
+    private String getCachedSongUrl(long songId, String quality) {
+        if (songId <= 0) {
+            return null;
+        }
+        UrlCacheEntry e = urlCache.get(songId);
+        if (e == null) {
+            return null;
+        }
+        if (e.expireAt < System.currentTimeMillis()) {
+            urlCache.remove(songId);
+            return null;
+        }
+        if (quality != null && e.quality != null && !e.quality.equals(quality)) {
+            return null;
+        }
+        return e.url;
+    }
+
+    private void putCachedSongUrl(long songId, String url, String quality) {
+        if (songId <= 0 || url == null || url.isEmpty()) {
+            return;
+        }
+        // 外链要再走网关兜底，缓存了也不能直接播
+        if (url.contains("/song/media/outer/url")) {
+            return;
+        }
+        urlCache.put(songId, new UrlCacheEntry(url, quality,
+                System.currentTimeMillis() + URL_CACHE_TTL_MS));
+    }
+
+    private void evictCachedSongUrl(long songId) {
+        if (songId > 0) {
+            urlCache.remove(songId);
+        }
+    }
+
+    /**
+     * 2026-12-19：预取「下一首」的播放地址（按当前播放模式推算）。
+     * 播完自动切下一首 / 手动点下一首时直接命中缓存，省掉 eapi 取链的 0.5-2s 等待。
+     */
+    private void prefetchNextSongUrl() {
+        if (playlist.isEmpty()) {
+            return;
+        }
+        String cookie = getCookie();
+        if (cookie == null || cookie.isEmpty()) {
+            return;
+        }
+        Song next = peekNextSongForPrefetch();
+        if (next == null || next.getId() <= 0) {
+            return;
+        }
+        String quality = currentPreferredQuality();
+        if (getCachedSongUrl(next.getId(), quality) != null) {
+            return;
+        }
+        if (prefetchingSongId == next.getId()) {
+            return;
+        }
+        prefetchingSongId = next.getId();
+        final long prefetchId = next.getId();
+        MusicApiHelper.getSongUrlInfo(prefetchId, cookie, quality,
+                new MusicApiHelper.SongUrlInfoCallback() {
+                    @Override
+                    public void onResult(String freshUrl, boolean trialOnly) {
+                        if (prefetchingSongId == prefetchId) {
+                            prefetchingSongId = -1L;
+                        }
+                        if (trialOnly || freshUrl == null || freshUrl.isEmpty()) {
+                            return;   // 试听/外链不缓存（真正播到它时走网关兜底）
+                        }
+                        putCachedSongUrl(prefetchId, freshUrl, quality);
+                    }
+
+                    @Override
+                    public void onError(String message) {
+                        if (prefetchingSongId == prefetchId) {
+                            prefetchingSongId = -1L;
+                        }
+                    }
+                });
+    }
+
+    /**
+     * 推算「下一首」是哪首（只读，不改任何状态）：
+     * 「下一首播放」队列 → 随机洗牌顺序 → 顺序推进。
+     * 拿不准的情况（单曲循环 / 一轮洗牌结束会重洗 / 私人漫游或心动模式末尾会联网追加）返回 null。
+     */
+    private Song peekNextSongForPrefetch() {
+        if (playlist.isEmpty()) {
+            return null;
+        }
+        if (!playNextQueue.isEmpty()) {
+            Song q = playNextQueue.get(0);
+            if (q != null && q.getId() > 0) {
+                return q;
+            }
+        }
+        if (playMode == PlayMode.SINGLE_REPEAT) {
+            return null;
+        }
+        if (playMode == PlayMode.RANDOM && !personalFmMode && isRandomSkipRandom()) {
+            ensureShuffleOrder();
+            int pos = shuffleOrder.indexOf(currentIndex);
+            if (pos < 0) {
+                return null;
+            }
+            int target = pos + 1;
+            if (target >= shuffleOrder.size()) {
+                return null;   // 一轮放完会重洗，下一首不可预知
+            }
+            int idx = shuffleOrder.get(target);
+            return idx >= 0 && idx < playlist.size() ? playlist.get(idx) : null;
+        }
+        if (playlist.size() <= 1) {
+            return null;
+        }
+        if (currentIndex >= playlist.size() - 1 && (personalFmMode || heartbeatMode)) {
+            return null;
+        }
+        int next = (currentIndex + 1) % playlist.size();
+        return next == currentIndex ? null : playlist.get(next);
     }
 
     // ==================== 1016：手表网关（游客/试听兜底） ====================
@@ -1614,7 +1788,12 @@ public class MusicPlayerManager {
         trialSkipStreak = 0;
         song.setUrl(url);
         currentlyPlayingSongId = song.getId();
+        // 2026-12-19：缓存可直接播的 URL，并预取下一首 —— 切歌不用再等取链
+        if (!trialOnly && url != null && !url.isEmpty()) {
+            putCachedSongUrl(song.getId(), url, currentPreferredQuality());
+        }
         play(url);
+        prefetchNextSongUrl();
     }
 
     /** 设置 → 播放与音质：是否使用手表解析接口（默认开）。 */
