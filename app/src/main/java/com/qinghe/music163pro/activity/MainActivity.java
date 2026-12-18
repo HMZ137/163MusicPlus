@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.content.pm.PackageManager;
+import android.graphics.Paint;
 import android.graphics.drawable.GradientDrawable;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
@@ -60,6 +61,7 @@ import com.qinghe.music163pro.util.UpdateChecker;
 import com.qinghe.music163pro.util.WatchConfirmDialog;
 import com.qinghe.music163pro.util.BackgroundUtil;
 import com.qinghe.music163pro.util.LocalTracks;
+import com.qinghe.music163pro.util.LyricKaraoke;
 import com.qinghe.music163pro.util.LyricSettings;
 import com.qinghe.music163pro.util.LyricsCopyController;
 import com.qinghe.music163pro.util.PlaybackMode;
@@ -136,6 +138,13 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
     private final Handler seekHandler = new Handler();
     private boolean isUserSeeking = false;
     private boolean serviceStarted = false;
+    /**
+     * 界面是否可见（onResume=true / onPause=false）。
+     *
+     * <p>2026-12-12：后台播放时进度条 / 时间标签的刷新毫无意义，靠这个标志把
+     * {@link #seekBarUpdateRunnable} 降频成「2 秒一次的播放打卡」。</p>
+     */
+    private boolean uiVisible = true;
 
     // M3：原左上角歌单按钮（btnPlaylistIndicator）已移除，
     // 其能力迁到「更多功能」菜单的「播放列表」项（openCurrentPlaylistOrQueue）。
@@ -333,6 +342,14 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
     private final java.util.List<LyricLine> lyricLines = new java.util.ArrayList<>();
     private final java.util.List<TextView> lyricViews = new java.util.ArrayList<>();
     private int currentHighlightIndex = -1;
+    /** 逐字推进的 tick（只在当前行还没唱完时跑，见 {@link #startKaraokeTick(int)}）。 */
+    private Runnable karaokeTick;
+    /** 正在逐字推进的行下标；-1 = 没有。 */
+    private int karaokeLineIndex = -1;
+    /** 当前逐字行的最后一个单元结束时间：过了这个点 tick 自己停，不再白跑。 */
+    private long karaokeLineEndMs;
+    /** 当前逐字行是否已经推到最后（tick 自停）。用来区分「唱完了」和「被复制态暂停了」。 */
+    private boolean karaokeSettled;
     private ScrollView lyricsScrollView;
     private LinearLayout lyricsContainer;
     private final Handler lyricsScrollHandler = new Handler();
@@ -353,6 +370,9 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
     /** 长按 1 秒进入的歌词多选复制控制器（主页歌词页实例）。 */
     private LyricsCopyController lyricsCopy;
     // Translation lyrics
+    /** 当前歌词页加载的原文 / 逐字原文（「缓存歌词」要用；此前只解析不保存）。 */
+    private String currentLrcText;
+    private String currentYrcText;
     private String currentTlyricText; // Raw translated LRC text for current song
     private boolean translationEnabled; // Whether translation is currently showing
     private TextView btnTranslationToggle; // Toggle button in lyrics overlay
@@ -392,6 +412,14 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
         String text;
         String translation; // Optional translated text
         String romanization; // Optional romanized (音译) text
+        /**
+         * 逐字绘制单元（2026-12-13）：每个单元 = 一段字符 + 起止时间，绝对毫秒。
+         *
+         * <p>来源优先级：yrc 逐字歌词（文本与单元同源，天然对齐）→
+         * 行内 {@code <mm:ss.xx>} 增强标签 → 按行时长 / 单元数均分。
+         * 三者最终都会填上，所以「有没有逐字数据」不需要在渲染处反复判断。</p>
+         */
+        LyricKaraoke.Unit[] units;
         LyricLine(long timeMs, String text) {
             this.timeMs = timeMs;
             this.text = text;
@@ -794,14 +822,190 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
         });
     }
 
+    /**
+     * 非当前行歌词的透明度。
+     *
+     * <p>2026-12-13 需求「未高亮的地方减暗一点」：原来和其它文字一样用 0xB3（70%），
+     * 在深色模糊背景上依然很亮，当前行的逐字变化就被淹没了。降到 0xA6（65%）后，
+     * 层次是「非当前行 0xA6 &lt; 当前行未唱 0x8C &lt; 当前行已唱 0xFF」。</p>
+     */
+    private static final int LYRIC_ALPHA_IDLE = 0xA6;
+
+    /**
+     * 给歌词文字上「加粗」：{@code FILL_AND_STROKE} + 按字高比例的描边。
+     *
+     * <p>强度由用户在设置页调（{@link LyricSettings#getBoldPercent}），
+     * <b>100% = 系统 {@code setFakeBoldText} 的粗细</b>（描边 = 字高/16），0 = 不加粗。
+     * 不用 {@code setFakeBoldText(true)} 是因为它只有开/关两档，表达不了 150%、200%；
+     * 而直接给 strokeWidth 既能复刻系统粗体，也能继续加厚。</p>
+     *
+     * <p>描边是居中向外扩，字会整体变胖一点点 —— 超过 200% 后笔画密的字（「霸」「镶」）
+     * 会开始粘连，这是这条方案的天花板，所以上限放在 300% 并且默认 100%。</p>
+     *
+     * <p>字号变化（当前行高亮放大 1sp）之后必须重新调用，否则描边宽度还按旧字号算。</p>
+     */
+    private void applyLyricBold(TextView tv) {
+        if (tv == null) {
+            return;
+        }
+        android.text.TextPaint paint = tv.getPaint();
+        int percent = LyricSettings.getBoldPercent(this);
+        if (percent <= 0) {
+            paint.setFakeBoldText(false);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setStrokeWidth(0f);
+            return;
+        }
+        paint.setFakeBoldText(false);
+        paint.setStyle(Paint.Style.FILL_AND_STROKE);
+        paint.setStrokeJoin(Paint.Join.ROUND);
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        // Android 内部 fakeBold 的描边宽度就是 textSize / 16，这里按同一基准乘百分比
+        paint.setStrokeWidth(tv.getTextSize() / 16f * (percent / 100f));
+    }
+
+    /**
+     * 取消当前行高亮：颜色/字号回到常态，逐字 span 撤掉，tick 停掉。
+     *
+     * <p>原来这里写死 {@code 0xB3FFFFFF}，亮背景（LyricsTint 会选近黑基色）上会变成
+     * 「白字贴白底」；现在跟 {@code displayLyricsInOverlay} 用同一个基色。</p>
+     */
     private void clearCurrentLyricHighlight() {
+        // 先停 tick：它内部会把逐字行的 Spannable 还原成纯文本
+        stopKaraoke();
         if (currentHighlightIndex >= 0 && currentHighlightIndex < lyricViews.size()) {
             TextView currentView = lyricViews.get(currentHighlightIndex);
-            currentView.setTextColor(0xB3FFFFFF);
+            currentView.setTextColor(LyricsTint.textColor(LYRIC_ALPHA_IDLE));
             currentView.setTextSize(LyricSettings.getOriginalFontSize(this));
+            applyLyricBold(currentView);
             rebuildAiLineText(currentView, currentHighlightIndex, false);
         }
         currentHighlightIndex = -1;
+    }
+
+    /**
+     * 高亮某一行：常态 → 满不透明 + 大 1sp；非 AI 模式下再叠一层逐字推进。
+     *
+     * <p><b>为什么 AI 模式不走逐字：</b>AI 词块用的是 {@code ReplacementSpan}（整块替换绘制，
+     * 能画圆角色块和描边），被它盖住的字符不会逐字绘制，逐字 span 在上面等于失效 ——
+     * 与其做出一半亮一半不亮的割裂效果，不如在语言学习模式下保持整行高亮。</p>
+     */
+    private void highlightLine(int index) {
+        if (index < 0 || index >= lyricViews.size() || index >= lyricLines.size()) {
+            return;
+        }
+        TextView view = lyricViews.get(index);
+        LyricLine line = lyricLines.get(index);
+        view.setTextColor(LyricsTint.textColor(0xFF));
+        view.setTextSize(LyricSettings.getOriginalFontSize(this) + 1);
+        applyLyricBold(view);
+        if (aiLyricActive) {
+            rebuildAiLineText(view, index, true);
+            return;
+        }
+        if (wordByWordActive() && line.units != null && line.units.length > 0) {
+            // 换行瞬间先把进度定到位，避免第一帧还沿用上一行的时间
+            LyricKaraoke.setNow(karaokeReferencePosition());
+            view.setText(LyricKaraoke.decorate(line.text, line.units));
+            startKaraokeTick(index);
+        }
+    }
+
+    /**
+     * 逐字是否真正可用：开关开着、AI 没接管、不在复制态。
+     *
+     * <p>复制态暂停是因为长按选字时选区高亮会和逐字变色打架，用户看不清选了哪几个字。</p>
+     */
+    private boolean wordByWordActive() {
+        return LyricSettings.isWordByWordEnabled(this)
+                && !aiLyricActive
+                && !(lyricsCopy != null && lyricsCopy.isActive());
+    }
+
+    /** 与歌词高亮同一套偏移校正：逐字也必须跟着用户设定的歌词偏移走。 */
+    private long karaokeReferencePosition() {
+        return LyricSettings.referencePosition(this, playerManager.getCurrentPosition());
+    }
+
+    /**
+     * 启动逐字推进。
+     *
+     * <p>节拍 {@link LyricKaraoke#STEP_MS}（80ms）。三种「不用画」的情况直接降频或自停：</p>
+     * <ul>
+     *   <li>本行已经唱完 → 最后一次刷成「全唱完」后<b>自己停掉</b>，间奏期间零唤醒；</li>
+     *   <li>暂停 → 250ms 低频等恢复（进度不动，重绘没有意义）；</li>
+     *   <li>复制态 → 320ms 低频，退出后自动接回。</li>
+     * </ul>
+     */
+    private void startKaraokeTick(final int index) {
+        if (karaokeTick != null) {
+            lyricsScrollHandler.removeCallbacks(karaokeTick);
+            karaokeTick = null;
+        }
+        final LyricLine line = lyricLines.get(index);
+        if (line.units == null || line.units.length == 0) {
+            karaokeLineIndex = -1;
+            return;
+        }
+        karaokeLineIndex = index;
+        karaokeLineEndMs = line.units[line.units.length - 1].to;
+        karaokeSettled = false;
+        // 重启 tick（复制态退出 / 暂停恢复）时进度可能还停在上一行末尾，
+        // 先定到当前位置，避免第一帧闪一下「全白」
+        LyricKaraoke.setNow(karaokeReferencePosition());
+        final TextView view = lyricViews.get(index);
+        view.invalidate();
+        karaokeTick = new Runnable() {
+            @Override
+            public void run() {
+                if (karaokeLineIndex != index || !lyricsOverlayShowing
+                        || index >= lyricViews.size() || lyricViews.get(index) != view) {
+                    karaokeTick = null;
+                    return;
+                }
+                if (lyricsCopy != null && lyricsCopy.isActive()) {
+                    // 复制态：选区高亮本身就是视觉重点，逐字变色只会添乱。
+                    // 直接停掉（零唤醒），退出复制后由滚动同步重新接上，见 startLyricsScrollSync
+                    karaokeTick = null;
+                    return;
+                }
+                if (!playerManager.isPlaying()) {
+                    lyricsScrollHandler.postDelayed(this, 250);
+                    return;
+                }
+                long ref = karaokeReferencePosition();
+                if (ref >= karaokeLineEndMs) {
+                    // 本行唱完：把最后几字推到「全唱完」再停，避免停在 97% 的半亮
+                    LyricKaraoke.setNow(karaokeLineEndMs + 1L);
+                    view.invalidate();
+                    karaokeSettled = true;
+                    karaokeTick = null;
+                    return;
+                }
+                LyricKaraoke.setNow(ref);
+                view.invalidate();
+                lyricsScrollHandler.postDelayed(this, LyricKaraoke.STEP_MS);
+            }
+        };
+        lyricsScrollHandler.postDelayed(karaokeTick, LyricKaraoke.STEP_MS);
+    }
+
+    /** 停逐字推进，并把被 {@code setText(Spannable)} 过的行还原成纯文本。 */
+    private void stopKaraoke() {
+        if (karaokeTick != null) {
+            lyricsScrollHandler.removeCallbacks(karaokeTick);
+            karaokeTick = null;
+        }
+        int prev = karaokeLineIndex;
+        karaokeLineIndex = -1;
+        karaokeLineEndMs = 0L;
+        karaokeSettled = false;
+        if (prev >= 0 && prev < lyricViews.size() && prev < lyricLines.size()) {
+            LyricLine line = lyricLines.get(prev);
+            if (line.units != null && line.units.length > 0) {
+                lyricViews.get(prev).setText(line.text);
+            }
+        }
     }
 
     private void requestStoragePermission() {
@@ -926,6 +1130,8 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
     protected void onResume() {
         super.onResume();
         playerManager.setCallback(this);
+        // 回到前台：进度条 / 时间标签恢复刷新（后台只跑打卡）
+        uiVisible = true;
         // OLED 防烧屏：重新读开关（设置页改完回来立即生效）
         applyOledBurnProtection();
         // 播放页歌名开关改完回来立即生效（不动其它 UI 状态）
@@ -963,11 +1169,19 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
             refreshCloudLikedIds();
         }
         updateUI();
+        // 歌词页开着时，从设置页改完「逐字歌词 / 歌词字重」返回要立即生效：
+        // 字重只改画笔、不重建行；当前行再由 highlightLine 统一刷一次
+        if (lyricsOverlayShowing && lyricsContainer != null && !lyricViews.isEmpty()) {
+            for (TextView lyricView : lyricViews) {
+                applyLyricBold(lyricView);
+            }
+            reapplyCurrentHighlight();
+        }
         if (playerManager.isPlaying()) {
             startSeekBarUpdate();
         }
         // Restart lyrics scroll sync if lyrics overlay is visible
-        if (lyricsOverlayShowing && !lyricLines.isEmpty() && tvLyricsTimeRef != null) {
+        if (lyricsOverlayShowing && !lyricLines.isEmpty() && lyricsContainer != null) {
             startLyricsScrollSync(tvLyricsTimeRef);
         }
         // 自绘跑马灯计时器：前台运行
@@ -1536,8 +1750,8 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
         int closeHit = dp(32);
         int closeMarginEnd = Math.max(dp(4), WatchUiUtils.cornerInset(this));
 
-        // 右侧集群（A-Z + 关闭）占位
-        int azWidth = (rightAction != null) ? dp(46) : 0;
+        // 右侧集群（字母查找图标 + 关闭）占位：图标 34dp，收窄后标题能多出约 12dp
+        int azWidth = (rightAction != null) ? dp(34) : 0;
         int azGap = (rightAction != null) ? dp(8) : 0;
         int rightClusterWidth = closeHit + azGap + azWidth;
 
@@ -1605,8 +1819,7 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
         if (rightAction != null) {
             rightAction.setClickable(true);
             rightAction.setFocusable(true);
-            LinearLayout.LayoutParams raParams = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            LinearLayout.LayoutParams raParams = new LinearLayout.LayoutParams(azWidth, azWidth);
             raParams.setMarginEnd(azGap);
             rightAction.setLayoutParams(raParams);
             rightCluster.addView(rightAction);
@@ -3064,13 +3277,20 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
     }
 
     /**
-     * Add current song to a user-created playlist (not "我喜欢的音乐").
-     * Fetches user playlists, filters to only user-created (non-liked), shows picker.
+     * Add current song to a playlist.
+     *
+     * <p>2026-12-12 需求：候选里必须有「我喜欢的音乐」，且固定排在最前（它本质上也是一个
+     * 可写歌单，之前被 {@code !isLikedPlaylist()} 过滤掉了，用户只能绕到喜欢页面去红心）。
+     * 其余仍只列本人创建 / 本人收藏的（userId 匹配），别人的歌单不能写。</p>
      */
     private void onFuncAddToPlaylist(Song song) {
         String cookie = playerManager.getCookie();
         if (cookie == null || cookie.isEmpty() || !cookie.contains("MUSIC_U")) {
             com.qinghe.music163pro.util.UiKit.toast(this, "请先登录");
+            return;
+        }
+        if (song == null || song.isBilibili() || song.getId() <= 0) {
+            com.qinghe.music163pro.util.UiKit.toast(this, "这首歌不支持加入歌单");
             return;
         }
         com.qinghe.music163pro.util.UiKit.toast(this, "正在加载歌单...");
@@ -3081,15 +3301,26 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
                 MusicApiHelper.getUserPlaylists(cookie, new MusicApiHelper.UserPlaylistsCallback() {
                     @Override
                     public void onResult(java.util.List<com.qinghe.music163pro.model.PlaylistInfo> playlists) {
-                        // Filter: only my created playlists, exclude "我喜欢的音乐"
-                        java.util.List<com.qinghe.music163pro.model.PlaylistInfo> eligible = new java.util.ArrayList<>();
+                        // 我喜欢的音乐固定第一项；其余只留本人的歌单
+                        com.qinghe.music163pro.model.PlaylistInfo liked = null;
+                        java.util.List<com.qinghe.music163pro.model.PlaylistInfo> eligible =
+                                new java.util.ArrayList<>();
                         for (com.qinghe.music163pro.model.PlaylistInfo p : playlists) {
-                            if (p.getUserId() == myUid && !p.isLikedPlaylist()) {
+                            if (p.isLikedPlaylist()) {
+                                if (liked == null) {
+                                    liked = p;
+                                }
+                                continue;
+                            }
+                            if (p.getUserId() == myUid) {
                                 eligible.add(p);
                             }
                         }
+                        if (liked != null) {
+                            eligible.add(0, liked);
+                        }
                         if (eligible.isEmpty()) {
-                            com.qinghe.music163pro.util.UiKit.toast(MainActivity.this, "没有可用的自建歌单");
+                            com.qinghe.music163pro.util.UiKit.toast(MainActivity.this, "没有可用的歌单");
                             return;
                         }
                         showPlaylistPicker(eligible, song);
@@ -3274,7 +3505,7 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
             lyricsScrollHandler.removeCallbacksAndMessages(null);
             lyricsScrollRunnable = null;
             loadLyricsForOverlay(song, tvLyricsTimeRef);
-        } else if (!lyricLines.isEmpty() && tvLyricsTimeRef != null) {
+        } else if (!lyricLines.isEmpty() && lyricsContainer != null) {
             startLyricsScrollSync(tvLyricsTimeRef);
         }
     }
@@ -3303,16 +3534,24 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
         titleRow.setPadding(dp(14), dp(4), dp(4), dp(2));
 
-        tvLyricsTitle = new TextView(this);
+        // 2026-12-16：歌名改用自绘跑马灯（MarqueeTextView），不再用系统 ellipsize=MARQUEE。
+        // 系统 marquee 的偏移由 TextView 自己持有：标题行里时间每 300ms 刷新、逐字歌词换行时
+        // 行高/字号重排，父容器一 layout 系统 marquee 就回行首 ——「跑马灯反复重置」的根因。
+        // 自绘版把偏移收在自己手里，布局不会把它冲掉（主播放页歌名用的也是它）。
+        tvLyricsTitle = new com.qinghe.music163pro.util.MarqueeTextView(this);
         tvLyricsTitle.setTextColor(LyricsTint.textColor(0xFF));   // F2
         tvLyricsTitle.setTextSize(16);
         tvLyricsTitle.setTypeface(null, android.graphics.Typeface.BOLD);
         tvLyricsTitle.setSingleLine(true);
-        tvLyricsTitle.setEllipsize(android.text.TextUtils.TruncateAt.MARQUEE);
         tvLyricsTitle.setSelected(true);
         titleRow.addView(tvLyricsTitle, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
+        // 2026-12-16：用户要求去掉歌词页顶栏的时间标签（歌名 + 时间 + 齿轮挤在一起，中间留白难看）。
+        // 时间在播放页本来就有；歌词页不再创建这个 TextView（字段留 null，所有使用点已判空）。
+        tvLyricsTimeRef = null;
+
+        // 2026-12-16：「缓存歌词」不占顶栏（用户反馈会把歌名挤没），收进右上角齿轮的「歌词设置」浮层里。
         android.widget.ImageView btnLyricSettings = new android.widget.ImageView(this);
         btnLyricSettings.setImageResource(R.drawable.ic_settings);
         btnLyricSettings.setColorFilter(UiKit.COLOR_ACCENT);
@@ -3324,28 +3563,20 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
         titleRow.addView(btnLyricSettings, new LinearLayout.LayoutParams(dp(40), dp(40)));
         column.addView(titleRow);
 
-        // ── 时间行（小字，左对齐）：保留原有「播放进度」信息 ──
-        tvLyricsTimeRef = new TextView(this);
-        tvLyricsTimeRef.setTextColor(LyricsTint.textColor(0x80));   // F2
-        tvLyricsTimeRef.setTextSize(10);
-        tvLyricsTimeRef.setGravity(Gravity.START);
-        tvLyricsTimeRef.setPadding(dp(16), 0, dp(8), dp(2));
-        tvLyricsTimeRef.setSingleLine(true);
-        tvLyricsTimeRef.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        column.addView(tvLyricsTimeRef);
-
         // ── 歌词滚动区 ──
         lyricsScrollView = new ScrollView(this);
         lyricsScrollView.setLayoutParams(new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
-        lyricsScrollView.setFadingEdgeLength(dp(20));
+        // 2026-12-16：按用户要求回滚 —— 渐隐改回原来系统 fadingEdge（12dp，12-15 调好的观感）。
+        // （之前试过换成列表页那套 TopFadeMaskDrawable 前景遮罩，在歌词页会擦穿背景，效果不对。）
+        lyricsScrollView.setFadingEdgeLength(dp(12));
         lyricsScrollView.setVerticalFadingEdgeEnabled(true);
         lyricsScrollView.setScrollBarSize(0);
 
         lyricsContainer = new LinearLayout(this);
         lyricsContainer.setOrientation(LinearLayout.VERTICAL);
         lyricsContainer.setGravity(Gravity.CENTER_HORIZONTAL);
-        lyricsContainer.setPadding(dp(12), dp(40), dp(12), dp(56));
+        lyricsContainer.setPadding(dp(12), dp(2), dp(12), dp(56));
         lyricsScrollView.addView(lyricsContainer);
         column.addView(lyricsScrollView);
 
@@ -3418,6 +3649,9 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
         items.add("AI 着色：" + (aiOn ? "开" : (aiLyricLoading ? "分析中…" : "关")));
         items.add("音译：" + (romaOn ? "开" : "关"));
         items.add("翻译：" + (transOn ? "开" : "关"));
+        // 2026-12-16：歌词页「缓存歌词」收进这里（顶栏文字按钮会把歌名挤没）。
+        // 歌词此时已匹配完成，只需缓存，不用再写「匹配」。
+        items.add("缓存歌词");
         final String[] entries = items.toArray(new String[0]);
         com.qinghe.music163pro.util.WatchMenuDialog.show(this, "歌词设置", entries, which -> {
             if (which == 0) {
@@ -3426,6 +3660,9 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
                 toggleLyricsRomanization();
             } else if (which == 2) {
                 toggleLyricsTranslation();
+            } else if (which == 3) {
+                cacheCurrentLyrics();
+                return;   // 缓存只是动作，不需要重开菜单
             }
             // 开关状态变化后重新弹出，让用户看到「开 / 关」已更新
             showLyricSettingsMenu();
@@ -3479,34 +3716,70 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
         String localLrc = loadLocalLrc(song);
         if (localLrc != null && !localLrc.isEmpty()) {
             // 本地下载时会把翻译 / 音译一起存下来，这里一并用上
-            applyLoadedLyrics(localLrc, loadLocalTlyric(song), loadLocalRomalrc(song), tvLyricsTime);
+            applyLoadedLyrics(localLrc, loadLocalTlyric(song), loadLocalRomalrc(song), null, tvLyricsTime);
+            return;
+        }
+
+        // 2026-12-16：其次查应用私有歌词缓存（歌词页「缓存歌词」/ 本地多选「匹配歌词并缓存」写入的）。
+        // 命中就直接用，不再依赖网络 —— 在线歌曲断网、本地歌没匹配过联网也不怕。
+        if (song != null) {
+            com.qinghe.music163pro.util.LyricCache.Cached cached =
+                    com.qinghe.music163pro.util.LyricCache.read(this, song);
+            if (cached != null) {
+                applyLoadedLyrics(cached.lrc, cached.tlyric, cached.romalrc, cached.yrc, tvLyricsTime);
+                return;
+            }
+        }
+
+        // 2026-12-12：B 站曲目走「视频字幕 → 歌词」。
+        // 这条链路之前压根没接：歌词加载只看 songId（B 站曲目 id 是负数），直接落到「暂无歌词」，
+        // 所以怎么改字幕接口都不会有反应。现在按 bvid + cid 拉字幕并转 LRC。
+        if (song != null && song.isBilibili()) {
+            showLyricsLoading();
+            com.qinghe.music163pro.util.BilibiliLyrics.load(this, song,
+                    new com.qinghe.music163pro.util.BilibiliLyrics.Callback() {
+                        @Override
+                        public void onResult(String lrc) {
+                            if (lrc == null || lrc.trim().isEmpty()) {
+                                showNoLyricsInOverlay("该视频没有字幕");
+                                return;
+                            }
+                            applyLoadedLyrics(lrc, null, null, null, tvLyricsTime);
+                        }
+
+                        @Override
+                        public void onError(String message) {
+                            showNoLyricsInOverlay(message);
+                        }
+                    });
+            return;
+        }
+
+        // 2026-12-12：本地曲目（自己拷进来 / 别处下的，没有网易云 id）不该只剩「暂无歌词」。
+        // 本地 .lrc 已经试过了，这里按「曲名 + 歌手」联网匹配一次网易云的歌词。
+        if (song != null && LocalTracks.isLocalPath(song.getUrl())) {
+            fetchLyricsForLocalSong(song, tvLyricsTime);
             return;
         }
 
         // Fetch from API (with translation)
-        if (song.getId() <= 0) {
+        if (song == null || song.getId() <= 0) {
             showNoLyricsInOverlay();
             return;
         }
 
-        // Show loading
-        lyricsContainer.removeAllViews();
-        TextView tvLoading = new TextView(this);
-        tvLoading.setText("加载歌词中...");
-        tvLoading.setTextColor(LyricsTint.textColor(0xB3));   // F2
-        tvLoading.setTextSize(13);
-        tvLoading.setGravity(Gravity.CENTER);
-        lyricsContainer.addView(tvLoading);
+        showLyricsLoading();
 
         String cookie = playerManager.getCookie();
         MusicApiHelper.getLyricsWithTranslation(song.getId(), cookie, new MusicApiHelper.LyricsFullCallback() {
             @Override
-            public void onResult(String lrcText, String tlyricText, String romalrcText) {
+            public void onResult(String lrcText, String tlyricText, String romalrcText,
+                                 String yrcText) {
                 if (lrcText == null || lrcText.isEmpty()) {
                     showNoLyricsInOverlay();
                     return;
                 }
-                applyLoadedLyrics(lrcText, tlyricText, romalrcText, tvLyricsTime);
+                applyLoadedLyrics(lrcText, tlyricText, romalrcText, yrcText, tvLyricsTime);
             }
 
             @Override
@@ -3517,16 +3790,89 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
     }
 
     /**
+     * 本地曲目的最后一档来源：按「曲名 + 歌手」联网匹配网易云歌词。
+     *
+     * <p>本地文件没有网易云 id，原来走到 {@code song.getId() <= 0} 就直接「暂无歌词」。
+     * 匹配结果按曲目落在应用私有目录缓存，同一首不会每次都联网。</p>
+     */
+    private void fetchLyricsForLocalSong(Song song, TextView tvLyricsTime) {
+        if (!com.qinghe.music163pro.util.LocalLyricMatcher.isEnabled(this)) {
+            showNoLyricsInOverlay();
+            return;
+        }
+        showLyricsLoading();
+        final String url = song.getUrl();
+        com.qinghe.music163pro.util.LocalLyricMatcher.load(this, song, playerManager.getCookie(),
+                new com.qinghe.music163pro.util.LocalLyricMatcher.Callback() {
+                    @Override
+                    public void onResult(com.qinghe.music163pro.util.LocalLyricMatcher.Result result) {
+                        // 请求回来时可能已经切歌了，别把上一首的歌词贴到这一首上
+                        if (!isStillCurrent(url)) {
+                            return;
+                        }
+                        if (result == null) {
+                            showNoLyricsInOverlay("没匹配到歌词");
+                            return;
+                        }
+                        // 2026-12-16：本地匹配现在也把 yrc 一并返回（以前只有 lrc/翻译/音译），
+                        // 有逐字就用官方逐字，没有才在 prepareKaraokeUnits 里降级成按行均分。
+                        applyLoadedLyrics(result.lrc, result.tlyric, result.romalrc, result.yrc, tvLyricsTime);
+                        if (result.titleDiffers(song.getName())) {
+                            // 自动匹配可能对上的是同名不同版本，明说一句比默默贴上去好
+                            Toast.makeText(MainActivity.this,
+                                    "歌词匹配自：" + result.matchedName
+                                            + (result.matchedArtist.isEmpty() ? "" : " - " + result.matchedArtist),
+                                    Toast.LENGTH_SHORT).show();
+                        }
+                    }
+
+                    @Override
+                    public void onError(String message) {
+                        if (!isStillCurrent(url)) {
+                            return;
+                        }
+                        showNoLyricsInOverlay(message);
+                    }
+                });
+    }
+
+    /** 异步返回时判断这首歌还是不是当前播放的（按本地路径比对）。 */
+    private boolean isStillCurrent(String url) {
+        Song current = playerManager.getCurrentSong();
+        return current != null && url != null && url.equals(current.getUrl());
+    }
+
+    /** 歌词页的「加载歌词中…」占位（三条来源共用）。 */
+    private void showLyricsLoading() {        if (lyricsContainer == null) {
+            return;
+        }
+        lyricsContainer.removeAllViews();
+        TextView tvLoading = new TextView(this);
+        tvLoading.setText("加载歌词中...");
+        tvLoading.setTextColor(LyricsTint.textColor(0xB3));   // F2
+        tvLoading.setTextSize(13);
+        tvLoading.setGravity(Gravity.CENTER);
+        lyricsContainer.addView(tvLoading);
+    }
+
+    /**
      * 歌词装载的统一收尾：解析原文 / 翻译 / 音译，决定两个开关的显隐，然后渲染并开始同步。
      *
      * <p>本地 .lrc 与接口返回都走这里。之前两条路径各写一份，结果本地分支漏了
      * 「没有翻译时隐藏『译』按钮」这一步，导致没翻译的歌也会显示一个点了没反应的按钮。</p>
+     *
+     * @param yrcText 网易逐字歌词，只有在线接口才有；本地 / B 站 / 本地匹配路径传 null
      */
     private void applyLoadedLyrics(String lrcText, String tlyricText, String romalrcText,
-                                   TextView tvLyricsTime) {
+                                   String yrcText, TextView tvLyricsTime) {
+        currentLrcText = lrcText;
+        currentYrcText = yrcText;
         currentTlyricText = tlyricText;
         currentRomalrcText = romalrcText;
         parseLrc(lrcText);
+        // 逐字单元必须在翻译/音译之前装配：yrc 命中时会把行文本换成官方逐字原文，
+        // 之后 AI 分析（plainLyricLines）拿到的也是同一份文本
+        prepareKaraokeUnits(yrcText);
 
         boolean hasTranslation = tlyricText != null && !tlyricText.isEmpty();
         if (hasTranslation) {
@@ -3562,6 +3908,22 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
 
         displayLyricsInOverlay();
         startLyricsScrollSync(tvLyricsTime);
+    }
+
+    /**
+     * 2026-12-16：「缓存歌词」按钮 —— 把当前歌词页已经加载好的歌词（原文 / 翻译 / 音译 / 逐字）
+     * 写进应用私有歌词缓存 {@link com.qinghe.music163pro.util.LyricCache}，断网后也能直接读出来。
+     */
+    private void cacheCurrentLyrics() {
+        Song song = playerManager.getCurrentSong();
+        if (song == null || lyricLines.isEmpty()
+                || currentLrcText == null || currentLrcText.trim().isEmpty()) {
+            com.qinghe.music163pro.util.UiKit.toast(this, "歌词还没加载好，稍后再试");
+            return;
+        }
+        boolean ok = com.qinghe.music163pro.util.LyricCache.save(this, song,
+                currentLrcText, currentTlyricText, currentRomalrcText, currentYrcText);
+        com.qinghe.music163pro.util.UiKit.toast(this, ok ? "已缓存歌词" : "缓存失败");
     }
 
     private String loadLocalLrc(Song song) {
@@ -3714,6 +4076,99 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
         }
     }
 
+    // ==================== 逐字歌词（2026-12-13） ====================
+
+    /** 没有下一行时，最后一行按这个时长估（4 秒），只用于把字均分到一段时间里。 */
+    private static final long LYRIC_LAST_LINE_MS = 4000L;
+    /** yrc 行与 LRC 行的起始时间允许的偏差：网易两份歌词偶有 10~100ms 的抖动。 */
+    private static final long YRC_MATCH_TOLERANCE_MS = 150L;
+
+    /**
+     * 给每行装配逐字单元。三级降级，保证「任何一首有歌词的歌都能逐字」：
+     *
+     * <ol>
+     *   <li><b>yrc</b>（网易官方逐字）：最准。文本与单元同源，直接替换行文本；</li>
+     *   <li><b>行内 {@code <mm:ss.xx>} 标签</b>（增强 LRC）：不少本地 .lrc 就是这种格式；</li>
+     *   <li><b>按行时长均分</b>：同一行里每个单元（中文一字 / 英文一词）分到等长的时间片，
+     *       与真实演唱节奏有偏差，但比「整行一瞬间变白」自然得多。</li>
+     * </ol>
+     */
+    private void prepareKaraokeUnits(String yrcText) {
+        int yrcHits = attachYrcUnits(yrcText);
+        int enhanced = 0;
+        int even = 0;
+        for (int i = 0; i < lyricLines.size(); i++) {
+            LyricLine line = lyricLines.get(i);
+            if (line.units != null && line.units.length > 0) {
+                continue;
+            }
+            long lineEnd = (i + 1 < lyricLines.size())
+                    ? lyricLines.get(i + 1).timeMs
+                    : line.timeMs + LYRIC_LAST_LINE_MS;
+            LyricKaraoke.Parsed tagged = LyricKaraoke.parseEnhancedLrc(line.text, lineEnd);
+            if (tagged != null) {
+                line.text = tagged.text;
+                line.units = tagged.units;
+                enhanced++;
+                continue;
+            }
+            line.units = LyricKaraoke.evenUnits(line.text, line.timeMs, lineEnd);
+            even++;
+        }
+        MusicLog.i(TAG, "逐字歌词装配：yrc " + yrcHits + " 行 / 增强标签 " + enhanced
+                + " 行 / 均分 " + even + " 行，共 " + lyricLines.size() + " 行");
+    }
+
+    /** 把 yrc 逐字行按起始时间贴到 LRC 行上，返回命中行数。 */
+    private int attachYrcUnits(String yrcText) {
+        java.util.List<LyricKaraoke.YrcLine> yrcLines = LyricKaraoke.parseYrc(yrcText);
+        if (yrcLines.isEmpty()) {
+            return 0;
+        }
+        int hits = 0;
+        int cursor = 0;
+        for (LyricKaraoke.YrcLine yrc : yrcLines) {
+            if (yrc.text == null || yrc.text.isEmpty()) {
+                continue;
+            }
+            int index = findLyricLineNear(yrc.startMs, cursor);
+            if (index < 0 || index >= lyricLines.size()) {
+                continue;
+            }
+            LyricLine target = lyricLines.get(index);
+            // yrc 的文本就是官方逐字原文（与单元一一对应），用它替换 LRC 文本，
+            // 避免「按文本对齐」时因为标点/空格差异错位
+            target.text = yrc.text;
+            target.units = yrc.units;
+            cursor = index + 1;
+            hits++;
+        }
+        return hits;
+    }
+
+    /**
+     * 找起始时间最接近 {@code timeMs} 的歌词行。
+     *
+     * @param from 从这里开始找（yrc 与 LRC 都是时间有序的，避免每行从头扫）
+     * @return 行下标；偏差超过 {@link #YRC_MATCH_TOLERANCE_MS} 视为没对上
+     */
+    private int findLyricLineNear(long timeMs, int from) {
+        int best = -1;
+        long bestDiff = Long.MAX_VALUE;
+        int start = Math.max(0, from - 1);
+        for (int i = start; i < lyricLines.size(); i++) {
+            long diff = Math.abs(lyricLines.get(i).timeMs - timeMs);
+            if (diff <= YRC_MATCH_TOLERANCE_MS && diff < bestDiff) {
+                bestDiff = diff;
+                best = i;
+            }
+            if (lyricLines.get(i).timeMs > timeMs + YRC_MATCH_TOLERANCE_MS) {
+                break;
+            }
+        }
+        return best;
+    }
+
     /**
      * Parse translated lyrics LRC into the translationMap (timeMs -> translated text).
      */
@@ -3813,7 +4268,7 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
     /** 开关切换后重绘歌词，并重新开始高亮同步。 */
     private void refreshLyricsAfterToggle() {
         displayLyricsInOverlay();
-        if (tvLyricsTimeRef != null) {
+        if (lyricsContainer != null) {
             lyricsScrollHandler.removeCallbacksAndMessages(null);
             currentHighlightIndex = -1;
             startLyricsScrollSync(tvLyricsTimeRef);
@@ -3872,6 +4327,8 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
         if (lyricsContainer == null) return;
         // 行要重建了：先退出复制态，否则选中下标会打到新行上
         if (lyricsCopy != null) lyricsCopy.exit();
+        // 逐字 tick 必须一起停：它持有旧 View 的引用，重建后再跑会刷到已废弃的行上
+        stopKaraoke();
         lyricsContainer.removeAllViews();
         lyricViews.clear();
         currentHighlightIndex = -1;
@@ -3901,7 +4358,8 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
             lineLayout.setOrientation(LinearLayout.VERTICAL);
             lineLayout.setGravity(Gravity.CENTER_HORIZONTAL);
             // 底衬打开时左右留出内边距，否则文字会贴着色块边缘
-            lineLayout.setPadding(backdropPadding, dp(9), backdropPadding, dp(9));
+            // 2026-12-15：上下 9dp → 5dp，行距收紧一些，歌名下方不再「空一大片」
+            lineLayout.setPadding(backdropPadding, dp(5), backdropPadding, dp(5));
             if (backdropEnabled) {
                 lineLayout.setBackground(buildLyricBackdrop());
             }
@@ -3910,12 +4368,13 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
             TextView tv = new TextView(this);
             if (aiLine != null) {
                 tv.setText(com.qinghe.music163pro.util.LyricRichText.buildOriginal(
-                        line.text, aiLine, LyricsTint.textColor(0xB3), originalFontSize, this));   // F2
+                        line.text, aiLine, LyricsTint.textColor(LYRIC_ALPHA_IDLE), originalFontSize, this));   // F2
             } else {
                 tv.setText(line.text);
             }
-            tv.setTextColor(LyricsTint.textColor(0xB3));   // F2
+            tv.setTextColor(LyricsTint.textColor(LYRIC_ALPHA_IDLE));
             tv.setTextSize(originalFontSize);
+            applyLyricBold(tv);
             tv.setGravity(Gravity.CENTER);
             lineLayout.addView(tv);
             lyricViews.add(tv);
@@ -4192,17 +4651,23 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
             clearCurrentLyricHighlight();
             return;
         }
-        TextView currentView = lyricViews.get(currentHighlightIndex);
-        currentView.setTextColor(LyricsTint.textColor(0xFF));   // F2
-        // 高亮行文字放大 1sp：词块底衬里的字要一起放大，否则会显得比旁边的字小
-        currentView.setTextSize(LyricSettings.getOriginalFontSize(this) + 1);
-        rebuildAiLineText(currentView, currentHighlightIndex, true);
+        // 统一走 highlightLine：AI 词块 / 逐字两种形态的判断只有一处，避免两套逻辑走岔
+        stopKaraoke();
+        highlightLine(currentHighlightIndex);
         if (lyricScrollMode == LYRIC_MODE_FOLLOW || !lyricsUserScrolled) {
             scrollOverlayToLine(currentHighlightIndex);
         }
     }
 
     private void showNoLyricsInOverlay() {
+        showNoLyricsInOverlay("暂无歌词");
+    }
+
+    /**
+     * 无歌词占位。{@code hint} 用来区分原因（B 站未登录 / 视频没字幕 / 网络失败），
+     * 统一一句「暂无歌词」会让用户以为是 B 站功能坏了。
+     */
+    private void showNoLyricsInOverlay(CharSequence hint) {
         if (lyricsContainer == null) return;
         // 「暂无歌词」占位行不是歌词行，复制态必须收掉并清空可复制文本
         if (lyricsCopy != null) {
@@ -4212,11 +4677,11 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
         lyricsContainer.removeAllViews();
         lyricViews.clear();
         TextView tv = new TextView(this);
-        tv.setText("暂无歌词");
+        tv.setText(hint == null || hint.length() == 0 ? "暂无歌词" : hint);
         tv.setTextColor(LyricsTint.textColor(0xB3));   // F2
         tv.setTextSize(14);
         tv.setGravity(Gravity.CENTER);
-        tv.setPadding(0, dp(40), 0, 0);
+        tv.setPadding(dp(12), dp(40), dp(12), 0);
         lyricsContainer.addView(tv);
     }
 
@@ -4237,7 +4702,16 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
                     int currentPos = playerManager.getCurrentPosition();
                     int duration = playerManager.getDuration();
 
-                    tvLyricsTime.setText(formatTime(currentPos) + " / " + formatTime(duration));
+                    // 逐字推进被「复制态 / 暂停」打断后，只要还停在同一行且没唱完，就接回去
+                    // （span 还在文本上，只需要重启 tick，不重建文本）
+                    if (karaokeTick == null && !karaokeSettled && currentHighlightIndex >= 0
+                            && currentHighlightIndex == karaokeLineIndex && wordByWordActive()) {
+                        startKaraokeTick(currentHighlightIndex);
+                    }
+
+                    if (tvLyricsTime != null) {
+                        tvLyricsTime.setText(formatTime(currentPos) + " / " + formatTime(duration));
+                    }
 
                     if (lyricScrollMode == LYRIC_MODE_BLOCK && lyricsUserScrolled) {
                         if (System.currentTimeMillis() - lyricsLastUserScrollTime >= lyricResumeIntervalMs) {
@@ -4261,12 +4735,8 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
                         clearCurrentLyricHighlight();
                         currentHighlightIndex = newIndex;
                         if (currentHighlightIndex < lyricViews.size()) {
-                            TextView currentView = lyricViews.get(currentHighlightIndex);
-                            currentView.setTextColor(LyricsTint.textColor(0xFF));   // F2
-                            // 高亮行比常态大 1sp，跟着用户设定的原文字号走
-                            currentView.setTextSize(
-                                    LyricSettings.getOriginalFontSize(MainActivity.this) + 1);
-
+                            // 统一走 highlightLine：AI 词块 / 逐字在这里分派，tick 自动接上
+                            highlightLine(currentHighlightIndex);
                             if (lyricScrollMode == LYRIC_MODE_FOLLOW || !lyricsUserScrolled) {
                                 scrollOverlayToLine(currentHighlightIndex);
                             }
@@ -4281,12 +4751,18 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
 
     private void stopLyricsScrollSync() {
         lyricsScrollHandler.removeCallbacksAndMessages(null);
+        // handler 一清，tick 已经不会跑了；但字段与旧行的 Spannable 还要收干净，
+        // 否则下次打开歌词页会带着上一首的进度显示
+        stopKaraoke();
+        LyricKaraoke.resetNow();
         lyricsScrollRunnable = null;
         lyricsOverlayShowing = false;
         lyricLines.clear();
         lyricViews.clear();
         translationMap.clear();
         currentTlyricText = null;
+        currentLrcText = null;
+        currentYrcText = null;
         btnTranslationToggle = null;
         romanizationMap.clear();
         currentRomalrcText = null;
@@ -4364,7 +4840,7 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
         playlistOverlaySortBtn = btnSort;
         btnSort.setOnClickListener(v -> togglePlaylistSort());
 
-        TextView btnAz = makeOverlayAzButton();
+        android.view.View btnAz = makeOverlayAzButton();
         btnAz.setOnClickListener(v -> openPlaylistLetterPicker());
 
         contentLayout.addView(createOverlayTitleBar(
@@ -4454,19 +4930,20 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
     }
 
     /**
-     * 播放列表浮层右上角的「A-Z」按钮：紫色文字 + 卡片底，热区放大到可稳定点中。
-     * 点击打开「首字母查找」页（LetterPickerActivity），仅做跳转、不动真实队列。
+     * 播放列表浮层右上角的「按字母查找」按钮。
+     *
+     * <p>2026-12-12：标题栏容不下「按字母查找」五个字（会把标题挤成省略号），
+     * 所以这里换成自绘的 A/Z 图标（{@code ic_alphabet}）+ 卡片底，热区 34dp 可稳定点中。
+     * 语义不变：打开「首字母查找」页（LetterPickerActivity），只做跳转、不动真实队列。</p>
      */
-    private TextView makeOverlayAzButton() {
-        TextView btn = new TextView(this);
-        btn.setText("A-Z");
-        btn.setTextColor(com.qinghe.music163pro.util.UiKit.COLOR_ACCENT);
-        btn.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, dp(16));
-        btn.setPadding(dp(12), dp(6), dp(12), dp(6));
-        btn.setMinWidth(dp(40));
-        btn.setMinHeight(dp(34));
-        btn.setGravity(Gravity.CENTER);
+    private android.view.View makeOverlayAzButton() {
+        ImageView btn = new ImageView(this);
+        btn.setImageResource(R.drawable.ic_alphabet);
+        btn.setColorFilter(com.qinghe.music163pro.util.UiKit.COLOR_ACCENT);
+        btn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        btn.setPadding(dp(8), dp(8), dp(8), dp(8));
         btn.setBackgroundResource(R.drawable.bg_letter_cell);
+        btn.setContentDescription("按字母查找");
         return btn;
     }
 
@@ -4504,18 +4981,15 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
         for (int i = 0; i < n; i++) {
             idx[i] = i;
         }
-        final java.text.Collator collator = java.text.Collator.getInstance(java.util.Locale.CHINA);
+        // 2026-12-15：统一走 ScriptSort.TEXT_ORDER（与下面的字母分组同源），
+        // 不再用「GB2312 首字母 + Collator(zh)」这套独立口径，否则多音字 / 缺拼音的字
+        // 会和分组标签分到不同字母，跳转落到半截。
         java.util.Arrays.sort(idx, (a, b) -> {
             Song sa = playlistOverlaySongs.get(a);
             Song sb = playlistOverlaySongs.get(b);
-            char ia = PinyinUtils.initialOfWord(sa.getName());
-            char ib = PinyinUtils.initialOfWord(sb.getName());
-            if (ia != ib) {
-                if (ia == PinyinUtils.OTHER) return 1;
-                if (ib == PinyinUtils.OTHER) return -1;
-                return Character.compare(ia, ib);
-            }
-            return collator.compare(sa.getName(), sb.getName());
+            return com.qinghe.music163pro.util.ScriptSort.TEXT_ORDER.compare(
+                    sa == null || sa.getName() == null ? "" : sa.getName(),
+                    sb == null || sb.getName() == null ? "" : sb.getName());
         });
         for (int i = 0; i < n; i++) {
             playlistOverlayMap[i] = idx[i];
@@ -4693,33 +5167,24 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
             setPlaylistSorted(true);
         }
         int n = playlistOverlaySongs.size();
-        java.util.LinkedHashMap<Character, Integer> firstIndex =
-                new java.util.LinkedHashMap<>();
-        java.util.LinkedHashMap<Character, Integer> counts =
-                new java.util.LinkedHashMap<>();
+        // 2026-12-15：分组改走 LetterGroups 的连续段算法 + ScriptSort.labelCharOf，
+        // 与列表排序（TEXT_ORDER）完全同源；手写的「首现下标 + 累加」在口径分叉时会错位。
+        java.util.List<String> displayNames = new java.util.ArrayList<>(n);
         for (int d = 0; d < n; d++) {
             Song song = playlistOverlaySongs.get(playlistOverlayMap[d]);
-            char initial = PinyinUtils.initialOfWord(song.getName());
-            if (!firstIndex.containsKey(initial)) {
-                firstIndex.put(initial, d);
-            }
-            Integer c = counts.get(initial);
-            counts.put(initial, c == null ? 1 : c + 1);
+            displayNames.add(song == null || song.getName() == null ? "" : song.getName());
         }
-        if (firstIndex.isEmpty()) {
+        com.qinghe.music163pro.util.LetterGroups groups =
+                com.qinghe.music163pro.util.LetterGroups.fromNames(displayNames);
+        if (groups.letters.isEmpty()) {
             com.qinghe.music163pro.util.UiKit.toast(this, "没有可跳转的字母");
             return;
         }
-        StringBuilder letters = new StringBuilder(firstIndex.size());
-        int[] starts = new int[firstIndex.size()];
-        int[] groupCounts = new int[firstIndex.size()];
-        int idx = 0;
-        for (Character key : firstIndex.keySet()) {
+        StringBuilder letters = new StringBuilder(groups.letters.size());
+        int[] starts = groups.starts;
+        int[] groupCounts = groups.counts;
+        for (Character key : groups.letters) {
             letters.append(key.charValue());
-            starts[idx] = firstIndex.get(key);
-            Integer c = counts.get(key);
-            groupCounts[idx] = c == null ? 0 : c;
-            idx++;
         }
         Intent intent = new Intent(this, LetterPickerActivity.class);
         intent.putExtra(LetterPickerActivity.EXTRA_LETTERS, letters.toString());
@@ -6474,58 +6939,31 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
         adjustTitleGravity();
     }
 
-    // ==================== 主界面歌名「自绘跑马灯」 ====================
+    // ==================== 主界面歌名「跑马灯」 ====================
     //
-    // 为什么放弃系统 ellipsize="marquee"：
-    //   系统 marquee 的滚动偏移由 TextView 内部持有，**只要经历一次布局就会被重置回行首**。
-    //   主界面在播放时，进度条与时间标签每 500ms 刷新一次（setText 必然 requestLayout），
-    //   于是歌名「滚一小段就跳回开头」—— 实机抓帧已证实：时间在走时歌名反复回弹到开头，
-    //   时间冻结（暂停）时则能一路平滑滚完。
-    // 修法：
-    //   自己持有偏移并用 scrollTo() 每帧推进。布局把 scrollX 冲掉也无所谓，下一帧就补回来。
-    //   文本放得下时仍用 gravity=center 居中（短歌名不滚动）。
-
-    /** 每帧间隔（≈60fps）。 */
-    private static final int MARQUEE_TICK_MS = 16;
-    /** 滚动速度（像素/秒），与系统 marquee 观感接近（实机测约 40px/s）。 */
-    private static final float MARQUEE_SPEED_PX_PER_SEC = 40f;
-    /** 首轮开始前的停顿，让人先看清歌名开头。 */
-    private static final long MARQUEE_HOLD_BEFORE_START_MS = 1200L;
-
-    private final Handler marqueeHandler = new Handler(Looper.getMainLooper());
-    private Runnable marqueeRunnable;
-    /** 当前滚动偏移（可负：负值表示文本从右侧尚未进场）。自持，不被布局冲掉。 */
-    private float marqueeX = 0f;
-    /** 文本超出可视宽度的像素数；<=0 表示放得下、无需滚动。 */
-    private int marqueeOverflow = 0;
-    private long marqueeLastTick = 0L;
-    private long marqueeHoldUntil = 0L;
+    // 历史：曾经用系统 ellipsize="marquee"（偏移被 TextView 内部持有，一次布局就回弹），
+    // 也曾经在这里手写 Handler 每 16ms scrollTo（性能版死在「布局冲掉 scrollX」上）。
+    // 现在滚动逻辑统一收在 {@link com.qinghe.music163pro.util.MarqueeTextView}：
+    // 自持偏移、50ms 推进一次（20fps），View 不可见就完全停表。
+    // 这里只负责「开 / 关 / 重置」三件事。
 
     /**
-     * 主界面歌名用**系统 marquee**（单行滚动显示完整歌名）。
+     * 主界面歌名：开启跑马灯（单行滚动显示完整歌名）。
      *
-     * <p>它唯一的"敌人"是重新布局：{@code TextView} 宽度为 {@code wrap_content} 时每次
-     * {@code setText} 都会 requestLayout，而 marquee 的偏移量会被布局重置回行首
-     * （播放中时间标签每 500ms 刷新一次 → 歌名"滚一小段跳回开头"）。</p>
+     * <p>滚动本身由 {@link com.qinghe.music163pro.util.MarqueeTextView} 负责，
+     * 它会在文字不超宽时保持静止，因此短歌名不会被硬切。</p>
      *
      * <p>配套改动：时间标签换成 {@code widget/StableWidthTextView} —— 文本宽度没变时
-     * 只重绘、不冒泡布局，因此 marquee 不会被重置；同时它仍是自适应宽度，不会挤压进度条。</p>
+     * 只重绘、不冒泡布局，滚动偏移不会被布局重置。</p>
      */
     private void setupMarquee() {
         if (tvSongName == null) {
             return;
         }
         tvSongName.setSingleLine(true);
-        tvSongName.setEllipsize(android.text.TextUtils.TruncateAt.MARQUEE);
-        tvSongName.setMarqueeRepeatLimit(-1);
-        tvSongName.setSelected(true);   // marquee 需要 selected/聚焦状态才会滚
-        // D7 观测（低噪声金丝雀）：**系统 marquee 只在发生布局时才会把偏移重置回行首**，
-        // 所以这里只在「真的发生布局」时记一行 —— 播放期间若一行都没有，就说明每秒刷新
-        // （进度条 / 时间标签）没有触发布局，歌名不会跳回开头。
-        // 正常情况几首歌下来都不应该出现；一旦出现，说明又有东西在周期性 requestLayout。
-        tvSongName.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, orr, ob) ->
-                com.qinghe.music163pro.util.MusicLog.i("Marquee",
-                        "歌名发生布局（会重置 marquee 偏移）: w=" + (r - l)));
+        tvSongName.setSelected(true);   // MarqueeTextView 以 selected 作为「开滚动」的开关
+        // 2026-12-12：不再挂「歌名发生布局」金丝雀 —— 自绘版的偏移由 MarqueeTextView
+        // 自己持有，布局不会再把它冲回行首，那条日志只会误报。
     }
 
     /** 启动跑马灯（进入前台时）。系统 marquee 全靠 selected 状态。 */
@@ -6620,7 +7058,7 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
         }
         loadedLyricsSongKey = null;
         // 正在显示歌词页时：重拉新歌的歌词
-        if (lyricsOverlayShowing && lyricsContainer != null && tvLyricsTimeRef != null) {
+        if (lyricsOverlayShowing && lyricsContainer != null) {
             // Stop current sync
             lyricsScrollHandler.removeCallbacksAndMessages(null);
             lyricsScrollRunnable = null;
@@ -6887,6 +7325,16 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
 
         @Override
         public void run() {
+            // 2026-12-12：界面不可见（锁屏 / 切到桌面）时，进度条和两个时间标签根本没人看，
+            // 却还在每 800ms setText + invalidate。这里只保留「播放满 30 秒打卡」这一件
+            // 必须做的事，频率降到 2 秒一次；UI 刷新全部跳过。
+            if (!uiVisible) {
+                playerManager.reportPlayIfNeeded();
+                if (playerManager.isPlaying()) {
+                    seekHandler.postDelayed(this, 2000);
+                }
+                return;
+            }
             if (!isUserSeeking && playerManager.isPlaying()) {
                 int current = playerManager.getCurrentPosition();
                 int duration = playerManager.getDuration();
@@ -6904,8 +7352,12 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
                     playerManager.reportPlayIfNeeded();
                 }
             }
-            // 2026-11-21：500ms → 800ms，进度条视觉上无差别，前台 CPU 少一截
-            seekHandler.postDelayed(this, 800);
+            // 2026-12-12：暂停时不再自我续命 —— 以前暂停后仍每 800ms 空转一次。
+            // 播放状态一变 updateUI() 会重新 startSeekBarUpdate()。
+            if (playerManager.isPlaying()) {
+                // 2026-11-21：500ms → 800ms，进度条视觉上无差别，前台 CPU 少一截
+                seekHandler.postDelayed(this, 800);
+            }
         }
     };
 
@@ -7054,6 +7506,12 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
         // 后台不移位；回前台 onResume 会按开关重新调度
         oledShiftHandler.removeCallbacks(oledShiftTick);
         lyricsScrollHandler.removeCallbacksAndMessages(null);
+        // 2026-12-12：后台不再刷新进度条 / 时间标签，只保留低频打卡（见 seekBarUpdateRunnable）
+        uiVisible = false;
+        // 浮层计时器同理：后台不跑
+        if (overlayTimerHandler != null) {
+            overlayTimerHandler.removeCallbacksAndMessages(null);
+        }
         // 自绘跑马灯计时器：后台停掉，避免空转
         stopMarquee();
     }
@@ -7065,7 +7523,19 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
         stopSeekBarUpdate();
         lyricsScrollHandler.removeCallbacksAndMessages(null);
         if (lyricsCopy != null) lyricsCopy.release();
+        // 2026-12-12：onDestroy 前把剩下的 postDelayed 全部摘掉，避免 MessageQueue 挂着
+        // 一个持有 Activity 的 Runnable（下次 GC 之前它一直活着）
         volumeHandler.removeCallbacksAndMessages(null);
+        crownVolumeHandler.removeCallbacksAndMessages(null);
+        volumeWriteHandler.removeCallbacksAndMessages(null);
+        if (overlayTimerHandler != null) {
+            overlayTimerHandler.removeCallbacksAndMessages(null);
+            overlayTimerHandler = null;
+        }
+        if (abHandler != null) {
+            abHandler.removeCallbacksAndMessages(null);
+            abHandler = null;
+        }
         dismissVolumeIndicator();
         stopMarquee();
         NetworkImageLoader.cancelAll();

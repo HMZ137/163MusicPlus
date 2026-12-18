@@ -152,20 +152,9 @@ public class DownloadListActivity extends BaseWatchActivity
         // 左侧（返回按钮）避让由 G5 的统一机制自己在标题上处理，这里**不要再加 padding** ——
         // 实测叠加会变成双重缩进：盒子 260px、文字区只剩 166px，标题被截得更短（「本地音…」）。
 
-        // 2026-12-06：参考 M3E 音乐库顶栏——三个常用动作直接露出，其余留在 ☰
-        View btnAz = findViewById(R.id.btn_library_az);
-        if (btnAz != null) {
-            btnAz.setOnClickListener(v -> {
-                if (vpDownloadTabs != null && vpDownloadTabs.getCurrentItem() == 1) {
-                    LocalMusicFragment local = currentLocalMusicFragment();
-                    if (local != null) {
-                        local.showLetterJump();
-                        return;
-                    }
-                }
-                openLetterPicker();
-            });
-        }
+        // 2026-12-12：标题栏的「按字母查找」图标按钮已移除 ——
+        // 「下载」页菜单和「本地」页菜单里都已经有这一项，再露一个按钮就是重复入口。
+        // （跳转本身仍是 openLetterPicker() / LocalMusicFragment.showLetterJump()，由菜单调用。）
 
         // 「整理」：把早期下载固定的 song.mp3 / song.flac 改成「曲名 - 曲师」
         View btnTidy = findViewById(R.id.btn_tidy_downloads);
@@ -286,6 +275,13 @@ public class DownloadListActivity extends BaseWatchActivity
                         ? downloadedSongs.get(position).getCoverUrl() : null);
         lvDownloads.setOnItemClickListener((parent, view, position, id) ->
                 playDownloadedSong(position));
+        // 用户手动滚动 → 字母跳转已结束，清掉待落地标记
+        lvDownloads.setOnTouchListener((v, event) -> {
+            if (event.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
+                clearPendingLetter();
+            }
+            return false;
+        });
 
         // 长按进入多选模式，多选后可通过动作栏批量收藏或批量删除
         multiSelect = MultiSelectController.attach(this, lvDownloads,
@@ -439,7 +435,7 @@ public class DownloadListActivity extends BaseWatchActivity
         com.qinghe.music163pro.util.WatchMenuDialog.show(this, getString(R.string.downloads),
                 new String[]{"排序（首字符 A-Z，当前：按" + downloadSortLabel() + "）",
                         "整理文件名（song → 曲名 - 曲师）",
-                        "A-Z 字母跳转",
+                        "按字母查找",
                         "导出音乐（到 Music / 自定义目录）"},
                 which -> {
                     if (which == 0) {
@@ -472,6 +468,13 @@ public class DownloadListActivity extends BaseWatchActivity
     private final List<Character> groupLetters = new ArrayList<>();
     private int[] groupStarts = new int[0];
     private int[] groupCounts = new int[0];
+    /**
+     * 字母跳转待落地目标（2026-12-15 重做）。记**字母**而不是下标：返回时会 resume →
+     * DownloadTabFragment.onResume → loadDownloads() 后台重读并整体替换列表，
+     * 下标随时失效；落地时按字母在当前列表里重新查。0 = 没有待落地跳转。
+     */
+    private char pendingLetter = 0;
+    private int pendingLetterFallback = -1;
 
     /**
      * 打开字母选择页（2026-11-27 需求）。
@@ -480,6 +483,7 @@ public class DownloadListActivity extends BaseWatchActivity
      * 所以当前若按曲师/专辑排序，先自动切回按曲名（并持久化，和本地歌单页同一做法）。</p>
      */
     private void openLetterPicker() {
+        clearPendingLetter();
         if (downloadSortMode != SORT_NAME) {
             downloadSortMode = SORT_NAME;
             getSharedPreferences(PREFS, MODE_PRIVATE).edit()
@@ -508,40 +512,24 @@ public class DownloadListActivity extends BaseWatchActivity
         startActivityForResult(intent, REQUEST_LETTER_PICKER);
     }
 
-    /** 按当前显示顺序建立「首字母 → 第一首下标」分组（口径与本地音乐页/歌单页一致）。 */
+    /**
+     * 按当前显示顺序建立「首字母 → 第一首下标」分组（口径与本地音乐页/歌单页一致）。
+     *
+     * <p>2026-12-15：改走 {@link com.qinghe.music163pro.util.LetterGroups} 的「连续段」算法。
+     * 原来自己用 LinkedHashMap 记首现下标并累加条数，隐含「同字母连续」；一旦与排序口径分叉，
+     * 跳转只会落到第一段（用户报的字母查找失效）。</p>
+     */
     private void buildLetterGroups() {
+        List<String> names = new ArrayList<>(downloadedSongs.size());
+        for (Song song : downloadedSongs) {
+            names.add(displayTitleOf(song));
+        }
+        com.qinghe.music163pro.util.LetterGroups groups =
+                com.qinghe.music163pro.util.LetterGroups.fromNames(names);
         groupLetters.clear();
-        java.util.LinkedHashMap<Character, int[]> groups = new java.util.LinkedHashMap<>();
-        for (int i = 0; i < downloadedSongs.size(); i++) {
-            String label = com.qinghe.music163pro.util.ScriptSort.groupLabel(
-                    displayTitleOf(downloadedSongs.get(i)));
-            char letter = label == null || label.isEmpty() ? '#' : label.charAt(0);
-            int[] slot = groups.get(letter);
-            if (slot == null) {
-                groups.put(letter, new int[]{i, 1});
-            } else {
-                slot[1]++;
-            }
-        }
-        groupStarts = new int[groups.size()];
-        groupCounts = new int[groups.size()];
-        List<Character> keys = new ArrayList<>(groups.keySet());
-        java.util.Collections.sort(keys, (a, b) -> {
-            if (a == '#') {
-                return b == '#' ? 0 : 1;
-            }
-            if (b == '#') {
-                return -1;
-            }
-            return Character.compare(a, b);
-        });
-        int index = 0;
-        for (Character key : keys) {
-            groupLetters.add(key);
-            groupStarts[index] = groups.get(key)[0];
-            groupCounts[index] = groups.get(key)[1];
-            index++;
-        }
+        groupLetters.addAll(groups.letters);
+        groupStarts = groups.starts;
+        groupCounts = groups.counts;
     }
 
     @Override
@@ -550,11 +538,73 @@ public class DownloadListActivity extends BaseWatchActivity
         if (requestCode != REQUEST_LETTER_PICKER || resultCode != RESULT_OK || data == null) {
             return;
         }
-        int target = data.getIntExtra(LetterPickerActivity.EXTRA_RESULT_INDEX, -1);
-        if (target < 0 || lvDownloads == null) {
+        // 2026-12-15 重做：以「字母」为准（下标只做兜底），并且在列表被重新读盘替换后
+        // 还要再落地一次 —— 返回本页会触发 onResume → loadDownloads() 后台整体换列表，
+        // 单次 setSelection 会被那次 notifyDataSetChanged / invalidate 冲回顶部。
+        char letter = LetterPickerActivity.resultLetterOf(data);
+        int target = LetterPickerActivity.resultIndexOf(data);
+        if (letter == 0 && target < 0) {
             return;
         }
-        lvDownloads.setSelection(Math.max(0, Math.min(target, downloadedSongs.size() - 1)));
+        pendingLetter = letter;
+        pendingLetterFallback = target;
+        applyPendingLetterJump();
+    }
+
+    private void clearPendingLetter() {
+        pendingLetter = 0;
+        pendingLetterFallback = -1;
+    }
+
+    /** 把「待落地字母」解析成当前列表的下标（按字母；找不到才退回旧下标）。 */
+    private int resolvePendingLetterIndex() {
+        if (pendingLetter != 0) {
+            List<String> names = new ArrayList<>(downloadedSongs.size());
+            for (Song song : downloadedSongs) {
+                names.add(displayTitleOf(song));
+            }
+            int byLetter = com.qinghe.music163pro.util.LetterGroups.indexOfLetter(names, pendingLetter);
+            if (byLetter >= 0) {
+                return byLetter;
+            }
+        }
+        if (pendingLetterFallback >= 0 && !downloadedSongs.isEmpty()) {
+            return Math.min(pendingLetterFallback, downloadedSongs.size() - 1);
+        }
+        return -1;
+    }
+
+    /**
+     * 落地字母跳转。必须排在这一轮 resume 触发的 invalidateViews / notifyDataSetChanged 之后：
+     * ListView 在触摸模式下 setSelection 只写 layoutMode，随后任何 dataChanged 都会
+     * rememberSyncState() 把同步位置记回「当前第一项」（顶部就是 0），下一次布局就跳回顶部。
+     * post 到下一轮消息可确保 invalidate 已跑完，setSelectionFromTop 把 mSyncPosition 改写回目标。
+     */
+    private void applyPendingLetterJump() {
+        if (lvDownloads == null || downloadedSongs.isEmpty()) {
+            return;
+        }
+        if (pendingLetter == 0 && pendingLetterFallback < 0) {
+            return;
+        }
+        final int index = resolvePendingLetterIndex();
+        if (index < 0) {
+            return;
+        }
+        com.qinghe.music163pro.util.MusicLog.i("Downloads", "字母跳转: letter=" + pendingLetter
+                + " idx=" + index + " size=" + downloadedSongs.size());
+        lvDownloads.post(() -> {
+            if (lvDownloads == null || downloadedSongs.isEmpty()) {
+                return;
+            }
+            int idx = resolvePendingLetterIndex();
+            if (idx < 0) {
+                return;
+            }
+            lvDownloads.setSelectionFromTop(Math.min(idx, downloadedSongs.size() - 1), 0);
+            com.qinghe.music163pro.util.MusicLog.i("Downloads", "字母跳转落地: idx=" + idx
+                    + " firstVisible=" + lvDownloads.getFirstVisiblePosition());
+        });
     }
 
     // ==================== L7：下载列表排序（首字符 A-Z） ====================
@@ -579,9 +629,11 @@ public class DownloadListActivity extends BaseWatchActivity
      * 保证顺序稳定。比较是**字符级转写**，所以读盘落地那一趟放在后台线程里排（见 loadDownloads）。</p>
      */
     private static int compareDownloads(Song left, Song right, int mode) {
-        String leftKey = sortKeyOf(left, mode);
-        String rightKey = sortKeyOf(right, mode);
-        int byKey = com.qinghe.music163pro.util.ScriptSort.TEXT_ORDER.compare(leftKey, rightKey);
+        // 注意：这里的 sortKeyOf(Song, mode) 只是**取字段原串**（曲名 / 曲师 / 专辑），
+        // 不能换成 ScriptSort.sortKeyOf —— 转写由 TEXT_ORDER 内部做一次；再预转一遍会让
+        // 汉字键在声调数字处被截断（"kai1 che1" → "kai"），和拉丁 / 假名的键长度口径不一致。
+        int byKey = com.qinghe.music163pro.util.ScriptSort.TEXT_ORDER.compare(
+                sortKeyOf(left, mode), sortKeyOf(right, mode));
         if (byKey != 0) {
             return byKey;
         }
@@ -636,6 +688,7 @@ public class DownloadListActivity extends BaseWatchActivity
                         return;
                     }
                     downloadSortMode = which;
+                    clearPendingLetter();
                     getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                             .putInt(PREF_DOWNLOAD_SORT_MODE, downloadSortMode).apply();
                     applyDownloadSort();
@@ -867,6 +920,24 @@ public class DownloadListActivity extends BaseWatchActivity
                 downloadedSongs.addAll(result);
                 if (adapter != null) {
                     adapter.notifyDataSetChanged();
+                }
+                // 2026-12-15：列表刚被整体替换（notifyDataSetChanged 会 rememberSyncState 回到顶部）。
+                // 若用户是刚从字母选择页回来，这里按字母在当前列表里重新落地一次，然后清掉待落地标记。
+                if (pendingLetter != 0 || pendingLetterFallback >= 0) {
+                    final int idx = resolvePendingLetterIndex();
+                    clearPendingLetter();
+                    if (idx >= 0 && lvDownloads != null && !downloadedSongs.isEmpty()) {
+                        final int fix = Math.min(idx, downloadedSongs.size() - 1);
+                        lvDownloads.setSelectionFromTop(fix, 0);
+                        lvDownloads.post(() -> {
+                            if (lvDownloads != null && !downloadedSongs.isEmpty()) {
+                                lvDownloads.setSelectionFromTop(
+                                        Math.min(fix, downloadedSongs.size() - 1), 0);
+                            }
+                        });
+                        com.qinghe.music163pro.util.MusicLog.i("Downloads",
+                                "字母跳转落地(重读后): idx=" + fix);
+                    }
                 }
                 updateTitleText();
                 updateEmptyState();

@@ -59,6 +59,18 @@ public final class PlaybackStats {
     private static long sessionStartMs = SESSION_IDLE;
     private static long lastSaveMs;
 
+    /**
+     * 今日净播放时长的日期键（{@code yyyy-MM-dd}，本地时区）与累计值。
+     *
+     * <p>2026-12-12：传歌网页的「系统监控」要把网络项换成今日播放时长，于是这里补一份
+     * <b>按天</b>的累计 —— 原来的 {@link #totalPlayMs} 是终身总量，拆不出「今天」。</p>
+     *
+     * <p>「净」的口径与总量一致：只在播放状态为 true 的时间段里计时，暂停 / 停止立即结算，
+     * 所以暂停挂着不算。跨零点的这一段落只把「零点之后」的部分算到今天。</p>
+     */
+    private static String dayKey = "";
+    private static long dayPlayMs;
+
     private PlaybackStats() {
     }
 
@@ -162,10 +174,17 @@ public final class PlaybackStats {
         if (sessionStartMs < 0) {
             return;
         }
-        long elapsed = System.currentTimeMillis() - sessionStartMs;
+        long now = System.currentTimeMillis();
+        long elapsed = now - sessionStartMs;
         // 明显异常的间隔（设备休眠、时间跳变）不计入
         if (elapsed > 0 && elapsed < 12 * 60 * 60 * 1000L) {
             totalPlayMs += elapsed;
+            rollDayLocked();
+            // 跨零点：只有零点之后的那部分算进「今天」
+            long since = Math.max(sessionStartMs, startOfTodayMs());
+            if (now > since) {
+                dayPlayMs += now - since;
+            }
         }
         sessionStartMs = SESSION_IDLE;
     }
@@ -197,6 +216,55 @@ public final class PlaybackStats {
         }
     }
 
+    /**
+     * 今日净播放时长（毫秒，含正在进行的这一段）。
+     *
+     * <p>传歌网页的「系统监控」每 1 秒拉一次，所以这里要能把「正在播的这段」实时算进去，
+     * 否则页面上的秒数会一直不动、只在切歌时跳一下。</p>
+     */
+    public static long getTodayPlayMs(Context context) {
+        synchronized (LOCK) {
+            ensureLoaded(context);
+            rollDayLocked();
+            return dayPlayMs + currentTodaySessionLocked();
+        }
+    }
+
+    /** 本地日期键，例如 {@code 2026-12-12}。 */
+    private static String todayKey() {
+        return new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT)
+                .format(new java.util.Date());
+    }
+
+    /** 今天 00:00 的 epoch 毫秒（本地时区）。 */
+    private static long startOfTodayMs() {
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        cal.set(java.util.Calendar.HOUR_OF_DAY, 0);
+        cal.set(java.util.Calendar.MINUTE, 0);
+        cal.set(java.util.Calendar.SECOND, 0);
+        cal.set(java.util.Calendar.MILLISECOND, 0);
+        return cal.getTimeInMillis();
+    }
+
+    /** 跨天就清零 —— 不做定时任务，读/写时顺手滚一次即可（进程随时可能被杀）。 */
+    private static void rollDayLocked() {
+        String today = todayKey();
+        if (!today.equals(dayKey)) {
+            dayKey = today;
+            dayPlayMs = 0;
+        }
+    }
+
+    /** 正在播的这一段里，属于今天的部分。 */
+    private static long currentTodaySessionLocked() {
+        if (sessionStartMs < 0) {
+            return 0;
+        }
+        long now = System.currentTimeMillis();
+        long since = Math.max(sessionStartMs, startOfTodayMs());
+        return now > since ? now - since : 0;
+    }
+
     private static long currentSessionElapsedLocked() {
         if (sessionStartMs < 0) {
             return 0;
@@ -213,6 +281,8 @@ public final class PlaybackStats {
             totalPlayCount = 0;
             tracks.clear();
             sessionStartMs = SESSION_IDLE;
+            dayPlayMs = 0;
+            dayKey = todayKey();
             saveLocked(context, true);
         }
     }
@@ -274,6 +344,9 @@ public final class PlaybackStats {
             JSONObject json = new JSONObject(sb.toString());
             totalPlayMs = json.optLong("totalPlayMs", 0);
             totalPlayCount = json.optInt("totalPlayCount", 0);
+            dayKey = json.optString("dayKey", "");
+            dayPlayMs = json.optLong("dayPlayMs", 0);
+            rollDayLocked();
             JSONArray array = json.optJSONArray("tracks");
             if (array != null) {
                 for (int i = 0; i < array.length(); i++) {
@@ -314,6 +387,9 @@ public final class PlaybackStats {
             JSONObject json = new JSONObject();
             json.put("totalPlayMs", totalPlayMs + currentSessionElapsedLocked());
             json.put("totalPlayCount", totalPlayCount);
+            rollDayLocked();
+            json.put("dayKey", dayKey);
+            json.put("dayPlayMs", dayPlayMs + currentTodaySessionLocked());
             JSONArray array = new JSONArray();
             for (MutableTrack track : tracks.values()) {
                 JSONObject item = new JSONObject();

@@ -56,6 +56,10 @@ public class MoreActivity extends BaseWatchActivity {
     private View btnSongRecognition;
     private View btnDownloads;
     private View btnBilibili;
+    private View btnMessages;
+    /** 「消息」入口的标签与未读红点状态（2026-12-18）。 */
+    private android.widget.TextView tvMessagesLabel;
+    private boolean messagesUnread;
     private View btnRingtones;
     private View btnTopList;
     private View btnHistory;
@@ -96,6 +100,8 @@ public class MoreActivity extends BaseWatchActivity {
         btnOpenLink = findViewById(R.id.btn_menu_open_link);
         btnDownloads = findViewById(R.id.btn_menu_downloads);
         btnBilibili = findViewById(R.id.btn_menu_bilibili);
+        btnMessages = findViewById(R.id.btn_menu_messages);
+        tvMessagesLabel = findFirstTextView(btnMessages);
         btnRingtones = findViewById(R.id.btn_menu_ringtones);
         btnTopList = findViewById(R.id.btn_menu_toplist);
         btnHistory = findViewById(R.id.btn_menu_history);
@@ -152,6 +158,12 @@ public class MoreActivity extends BaseWatchActivity {
                     startActivity(new Intent(this, BilibiliActivity.class)));
         }
 
+        // 消息：私信 + 通知中心（2026-12-18）
+        if (btnMessages != null) {
+            btnMessages.setOnClickListener(v ->
+                    startActivity(new Intent(this, MessageCenterActivity.class)));
+        }
+
         btnRingtones.setOnClickListener(v ->
                 startActivity(new Intent(this, RingtoneListActivity.class)));
 
@@ -201,6 +213,72 @@ public class MoreActivity extends BaseWatchActivity {
         super.onResume();
         updateLoginDependentVisibility();
         updateMenuVisibility();
+        refreshMessagesUnread();
+    }
+
+    /** 2026-12-18：查未读私信数，有未读就在「消息」入口后画一个红点（对齐 PC 的消息红点）。 */
+    private void refreshMessagesUnread() {
+        String cookie = com.qinghe.music163pro.player.MusicPlayerManager.getInstance().getCookie();
+        if (cookie == null || !cookie.contains("MUSIC_U")) {
+            setMessagesUnread(false);
+            return;
+        }
+        com.qinghe.music163pro.api.MessageApiHelper.getUnreadCount(cookie,
+                new com.qinghe.music163pro.api.MessageApiHelper.Callback<Integer>() {
+                    @Override
+                    public void onResult(Integer data) {
+                        setMessagesUnread(data != null && data > 0);
+                    }
+
+                    @Override
+                    public void onError(String message) {
+                        // 取不到未读数时保持现状，不打断使用
+                    }
+                });
+    }
+
+    private void setMessagesUnread(boolean unread) {
+        if (messagesUnread == unread && tvMessagesLabel != null) {
+            return;
+        }
+        messagesUnread = unread;
+        if (tvMessagesLabel != null) {
+            if (unread) {
+                // 2026-12-18 用户要求：与其它入口统一风格，不画红点，只在「消息」后加「有新消息」字样
+                String text = "消息 有新消息";
+                android.text.SpannableString ss = new android.text.SpannableString(text);
+                ss.setSpan(new android.text.style.ForegroundColorSpan(
+                                com.qinghe.music163pro.util.ThemeManager.accentColor(this)),
+                        3, text.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                tvMessagesLabel.setText(ss);
+            } else {
+                tvMessagesLabel.setText("消息");
+            }
+        }
+        // M3E 列表是从磁贴克隆出来的，改完磁贴文字后要重建列表行
+        if (MoreMenuPreferences.isListView(this)) {
+            buildListRows();
+        }
+    }
+
+    /** 在磁贴/行里找第一个 TextView（即标签，排除图标）。 */
+    private android.widget.TextView findFirstTextView(View root) {
+        if (root == null) {
+            return null;
+        }
+        if (root instanceof android.widget.TextView) {
+            return (android.widget.TextView) root;
+        }
+        if (root instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) root;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                android.widget.TextView found = findFirstTextView(group.getChildAt(i));
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
     }
 
     private void updateLoginDependentVisibility() {
@@ -213,6 +291,9 @@ public class MoreActivity extends BaseWatchActivity {
         btnMusicCloud.setTag(loggedIn);
         btnPersonalFM.setTag(true);
         btnLogin.setTag(true);
+        if (btnMessages != null) {
+            btnMessages.setTag(loggedIn);
+        }
     }
 
     private void updateMenuVisibility() {
@@ -243,6 +324,7 @@ public class MoreActivity extends BaseWatchActivity {
         applyVisibility(btnDownloads, MoreMenuPreferences.KEY_DOWNLOADS, false);
         // 不需要登录，所以 requireLogin = false
         applyVisibility(btnBilibili, MoreMenuPreferences.KEY_BILIBILI, false);
+        applyVisibility(btnMessages, MoreMenuPreferences.KEY_MESSAGES, true);
         applyVisibility(btnRingtones, MoreMenuPreferences.KEY_RINGTONES, false);
         applyVisibility(btnTopList, MoreMenuPreferences.KEY_TOPLIST, false);
         if (localOnlyMode) {
@@ -517,6 +599,7 @@ public class MoreActivity extends BaseWatchActivity {
         viewByKey.put(MoreMenuPreferences.KEY_SONG_RECOGNITION, btnSongRecognition);
         viewByKey.put(MoreMenuPreferences.KEY_DOWNLOADS, btnDownloads);
         viewByKey.put(MoreMenuPreferences.KEY_BILIBILI, btnBilibili);
+        viewByKey.put(MoreMenuPreferences.KEY_MESSAGES, btnMessages);
         viewByKey.put(MoreMenuPreferences.KEY_RINGTONES, btnRingtones);
         viewByKey.put(MoreMenuPreferences.KEY_TOPLIST, btnTopList);
         viewByKey.put(MoreMenuPreferences.KEY_HISTORY, btnHistory);

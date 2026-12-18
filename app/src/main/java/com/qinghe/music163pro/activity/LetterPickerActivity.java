@@ -42,6 +42,11 @@ public class LetterPickerActivity extends BaseWatchActivity {
     public static final String EXTRA_CURRENT = "current";
     /** 回传：选中分组的第一首曲目下标。 */
     public static final String EXTRA_RESULT_INDEX = "result_index";
+    /**
+     * 回传：选中的分组字母（例如 {@code 'Y'}）。2026-12-15 起调用方**以它为准** ——
+     * 下标在列表被重建 / 重排后就会失效，字母是稳定锚点（见 {@code LetterGroups#indexOfLetter}）。
+     */
+    public static final String EXTRA_RESULT_LETTER = "result_letter";
 
     /** 网格列数。5 列 × 320px 屏 = 每格约 58px，是能稳定点中的宽度。 */
     private static final int COLUMNS = 5;
@@ -94,14 +99,36 @@ public class LetterPickerActivity extends BaseWatchActivity {
         grid.setNumColumns(COLUMNS);
         grid.setAdapter(new LetterAdapter());
         grid.setOnItemClickListener((parent, view, position, id) -> {
-            if (position < 0 || position >= groups.size()) {
+            // 2026-12-15：优先用格子上挂的 Group，而不是 position ——
+            // GridView 滚动后（字母多到超过一屏）点击偶发拿到错位的 position，
+            // 表现是「点 Y 跳到 B 段」，用户报的字母跳转不准就是它。
+            Object tag = view == null ? null : view.getTag();
+            Group group = tag instanceof Group
+                    ? (Group) tag
+                    : (position >= 0 && position < groups.size() ? groups.get(position) : null);
+            if (group == null) {
                 return;
             }
-            // 回传的是「该字母第一首的下标」，调用方直接拿去 setSelection
+            // 回传「字母」+「该字母第一首的下标」：调用方以字母为准重新定位，下标只做兜底
             setResult(RESULT_OK, new Intent()
-                    .putExtra(EXTRA_RESULT_INDEX, groups.get(position).start));
+                    .putExtra(EXTRA_RESULT_INDEX, group.start)
+                    .putExtra(EXTRA_RESULT_LETTER, group.label));
             finish();
         });
+    }
+
+    /** 读取回传的目标下标（旧字段，可能已过时）；没有返回 -1。 */
+    public static int resultIndexOf(Intent data) {
+        return data == null ? -1 : data.getIntExtra(EXTRA_RESULT_INDEX, -1);
+    }
+
+    /** 读取回传的目标字母（2026-12-15 起的主口径）；没有返回 {@code 0}。 */
+    public static char resultLetterOf(Intent data) {
+        if (data == null) {
+            return 0;
+        }
+        String s = data.getStringExtra(EXTRA_RESULT_LETTER);
+        return s == null || s.isEmpty() ? (char) 0 : s.charAt(0);
     }
 
     private void readGroups() {
@@ -199,6 +226,8 @@ public class LetterPickerActivity extends BaseWatchActivity {
                     ? com.qinghe.music163pro.util.ThemeManager.accentColor(LetterPickerActivity.this)
                     : com.qinghe.music163pro.util.ThemeManager.onSurface(LetterPickerActivity.this));
             tvCount.setText(getString(R.string.letter_picker_count, group.count));
+            // 点击时按这个 tag 回传下标，避免 GridView 滚动后的 position 错位
+            cell.setTag(group);
             return cell;
         }
     }

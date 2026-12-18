@@ -159,6 +159,8 @@ public class FeedbackActivity extends BaseWatchActivity {
 
         if (!FeedbackSender.isConfigured()) {
             tvStatus.setText("反馈服务未配置，暂不可提交");
+        } else {
+            updateQuotaHint();
         }
 
         scroll.addView(root);
@@ -166,8 +168,17 @@ public class FeedbackActivity extends BaseWatchActivity {
         WatchBackButton.applyTitleBarInset(this, title);
     }
 
-    private void pickCategory() {
-        WatchMenuDialog.show(this, "问题分类", CATEGORIES, which -> {
+    /** 状态行显示剩余额度（每 24 小时 2 条）。 */
+    private void updateQuotaHint() {
+        int left = FeedbackSender.remaining(this);
+        if (left > 0) {
+            tvStatus.setText("24 小时内还可提交 " + left + " 条");
+        } else {
+            tvStatus.setText("今日额度已用完，" + FeedbackSender.waitText(this) + "可再提交");
+        }
+    }
+
+    private void pickCategory() {        WatchMenuDialog.show(this, "问题分类", CATEGORIES, which -> {
             if (which >= 0 && which < CATEGORIES.length) {
                 selectedCategory = CATEGORIES[which];
                 updateCategoryText();
@@ -187,6 +198,15 @@ public class FeedbackActivity extends BaseWatchActivity {
             UiKit.toast(this, "反馈服务未配置");
             return;
         }
+        // 2026-12-11：同一台设备每 24 小时最多提交 2 条（滑动窗口，只计成功提交）
+        if (FeedbackSender.remaining(this) <= 0) {
+            com.qinghe.music163pro.util.WatchPopup.confirm(this, "提交太频繁",
+                    "同一台设备每 24 小时最多提交 2 条。" + FeedbackSender.waitText(this)
+                            + "可再次提交。",
+                    "知道了", false, () -> {
+                    });
+            return;
+        }
         submitting = true;
         tvSubmit.setEnabled(false);
         tvSubmit.setAlpha(0.6f);
@@ -198,7 +218,10 @@ public class FeedbackActivity extends BaseWatchActivity {
                         submitting = false;
                         tvSubmit.setEnabled(true);
                         tvSubmit.setAlpha(1f);
-                        tvStatus.setText("已提交，感谢反馈");
+                        int left = FeedbackSender.remaining(FeedbackActivity.this);
+                        tvStatus.setText(left > 0
+                                ? "已提交，感谢反馈 · 24 小时内还可提交 " + left + " 条"
+                                : "已提交，感谢反馈 · 今日额度已用完");
                         etMessage.setText("");
                         UiKit.toast(FeedbackActivity.this, "反馈已提交");
                     }

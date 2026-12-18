@@ -424,7 +424,7 @@ public class MusicPlaybackService extends Service {
         Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? new Notification.Builder(this, KEEPALIVE_CHANNEL_ID)
                 : new Notification.Builder(this);
-        b.setSmallIcon(R.mipmap.ic_launcher)
+        b.setSmallIcon(R.drawable.ic_stat_music)
                 .setContentTitle("163音乐")
                 .setOngoing(true)
                 .setShowWhen(false);
@@ -465,7 +465,7 @@ public class MusicPlaybackService extends Service {
 
         b.setContent(rv)
                 .setContentIntent(contentPi)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat_music)
                 .setAutoCancel(false);
 
         Notification n = b.build();

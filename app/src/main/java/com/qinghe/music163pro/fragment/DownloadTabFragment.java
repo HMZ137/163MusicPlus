@@ -54,6 +54,11 @@ public class DownloadTabFragment extends Fragment {
         com.qinghe.music163pro.util.MusicLog.i("Vp2", "page0 下载页 onViewCreated");
         ListView listView = view.findViewById(R.id.lv_downloads);
         TextView emptyView = view.findViewById(R.id.tv_empty);
+        // 2026-12-15：下载列表也挂上下渐隐（与本地音乐页 / 歌词页同一套观感）
+        try {
+            com.qinghe.music163pro.util.UiKit.attachListTopFade(requireActivity(), listView);
+        } catch (Throwable ignored) {
+        }
         host().onDownloadListViewsReady(listView, emptyView);
     }
 

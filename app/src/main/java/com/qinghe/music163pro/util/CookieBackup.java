@@ -29,13 +29,12 @@ import java.util.Locale;
  * 放在同一个 {@code /sdcard/163Music/} 下。那样用户在一个地方就能找到全部持久化数据，
  * 不必再记一个新目录。</p>
  *
- * <p><b>安全提醒：</b>Cookie 等同于账号凭证，而这个文件在公共外部存储上是明文的 ——
- * 任何能访问这张 SD 卡的人（USB 连线、文件管理器、别的应用）都能读到。所以文件头里
- * 写了警示，界面上也提示了不要分享。若不需要跨重装保留，用一次后手动删掉该文件即可。</p>
+ * <p><b>安全提醒：</b>Cookie 等同于账号凭证。2026-12-12 起写入前会用
+ * {@link CookieCrypto}（AES-256-GCM）加密，文件被拷走也只是一段密文；但注释头仍是明文，
+ * 别人能看出这是「某个网易云客户端的 Cookie 备份」。仍建议用完就删，别上传到网盘。</p>
  *
- * <p>文件格式：以 {@code #} 开头的注释行 + 原始 Cookie。读取时会跳过注释行 ——
- * 这样文件本身可读可改（用户能直接看懂这是什么），而且把整份文件粘进 Cookie 输入框
- * 也能用。</p>
+ * <p>文件格式见 {@link CookieFileFormat}：注释头 + {@code #ENC1} 标记 + base64 密文。
+ * 旧版本导出的明文备份仍可读取，下次导出会自动转成加密格式。</p>
  */
 public final class CookieBackup {
 
@@ -59,6 +58,12 @@ public final class CookieBackup {
         IO_ERROR,
         /** 传进来的 Cookie 是空的（仅保存时）。 */
         EMPTY_COOKIE,
+        /**
+         * 加密备份无法解密（2026-12-12）：文件被改过、或由别的密钥（其它版本/伪造）写出。
+         * 与 {@link #NOT_FOUND} 分开，是为了让界面提示「文件在，但读不出来」而不是
+         * 「找不到备份」。
+         */
+        DECRYPT_FAILED,
     }
 
     /** 读取结果。{@link #status} == {@link Result#OK} 时 {@link #cookie} 才有意义。 */
@@ -130,8 +135,13 @@ public final class CookieBackup {
         }
         OutputStream out = null;
         try {
+            // 2026-12-12：写入前加密。加密失败就不写，绝不退回明文落盘。
+            String payload = CookieCrypto.encrypt(value);
+            if (payload == null) {
+                return Result.IO_ERROR;
+            }
             out = new FileOutputStream(file);
-            out.write(buildContent(value).getBytes("UTF-8"));
+            out.write(CookieFileFormat.buildEncrypted(payload, timestamp()).getBytes("UTF-8"));
             out.flush();
             return Result.OK;
         } catch (Exception e) {
@@ -173,7 +183,17 @@ public final class CookieBackup {
             while ((read = in.read(buf)) != -1) {
                 buffer.write(buf, 0, read);
             }
-            String cookie = CookieFileFormat.parse(new String(buffer.toByteArray(), "UTF-8"));
+            String raw = new String(buffer.toByteArray(), "UTF-8");
+            // 2026-12-12：加密备份先解密；旧版明文备份继续走原解析（兼容）
+            if (CookieFileFormat.isEncrypted(raw)) {
+                String payload = CookieFileFormat.extractEncryptedPayload(raw);
+                String decrypted = CookieCrypto.decrypt(payload);
+                if (decrypted == null || decrypted.trim().isEmpty()) {
+                    return new ReadResult(Result.DECRYPT_FAILED, null);
+                }
+                return new ReadResult(Result.OK, decrypted.trim());
+            }
+            String cookie = CookieFileFormat.parse(raw);
             if (cookie.isEmpty()) {
                 return new ReadResult(Result.NOT_FOUND, null);
             }
@@ -216,16 +236,6 @@ public final class CookieBackup {
         }
         return new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
                 .format(new Date(time));
-    }
-
-    /**
-     * 文件内容：注释头 + 原始 Cookie。
-     *
-     * <p>格式本身在 {@link CookieFileFormat} 里（纯 JVM，可独立跑验证）；这里只负责
-     * 生成时间戳。</p>
-     */
-    private static String buildContent(String cookie) {
-        return CookieFileFormat.build(cookie, timestamp());
     }
 
     /** 当前时间文本，例如 {@code 2026-09-25 21:30}。 */

@@ -160,7 +160,41 @@ public class CookieLoginActivity extends BaseWatchActivity {
      * <p>导出的口径是「已保存的那一份」而不是输入框里正在编辑的内容 —— 只有已保存的那份
      * 才是真正生效的登录状态。输入框有未保存改动时会额外提示。</p>
      */
+    /**
+     * 导出入口（2026-12-12 起带二次确认）。
+     *
+     * <p>先确认「写到哪、是否加密」再落盘。登录页那边是「安全提示 → 确认导出」两步，
+     * 这里只有一步确认 —— 因为本页是专门的 Cookie 登录页，用户已经知道自己在处理凭证。</p>
+     */
     private void exportCookie() {
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        String saved = prefs.getString(CookieBackup.KEY_COOKIE, "");
+        saved = saved == null ? "" : saved.trim();
+        String typed = etCookie.getText() == null ? "" : etCookie.getText().toString().trim();
+        if (saved.isEmpty() && typed.isEmpty()) {
+            Toast.makeText(this, "还没有 Cookie 可导出，请先登录或粘贴后保存",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+        boolean overwriting = CookieBackup.exists(this);
+        // 与登录页第二步同一份文案 / 同一个字号，两处弹窗高度保持一致。
+        String verb = overwriting ? "覆盖" : "写入";
+        com.qinghe.music163pro.util.WatchPopup popup =
+                com.qinghe.music163pro.util.WatchPopup.create(this)
+                        .title("确认导出")
+                        .content(verb + " 163Music/\n"
+                                + "cookie.txt，\n"
+                                + "已加密；一旦外流\n"
+                                + "账号可能被接管")
+                        .smallContent()
+                        .cancelButton();
+        popup.button("写入", com.qinghe.music163pro.util.WatchPopup.STYLE_PRIMARY,
+                this::doExportCookie);
+        popup.show();
+    }
+
+    /** 真正的导出动作（确认之后才执行）。 */
+    private void doExportCookie() {
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         String saved = prefs.getString(CookieBackup.KEY_COOKIE, "");
         saved = saved == null ? "" : saved.trim();
@@ -251,6 +285,8 @@ public class CookieLoginActivity extends BaseWatchActivity {
                 return "未找到备份文件，请先在原设备上「导出 Cookie」";
             case EMPTY_COOKIE:
                 return "还没有 Cookie 可导出";
+            case DECRYPT_FAILED:
+                return "备份文件已加密，但解密失败（文件可能被改过）";
             case IO_ERROR:
                 return "读写备份文件失败";
             case OK:

@@ -574,6 +574,8 @@ public final class MultiSelectController {
         if (Action.ID_DELETE.equals(action.id)) return "删除";
         String label = action.label;
         if (label == null) return "";
+        // 2026-12-16：本地音乐多选的「匹配歌词并缓存」压成两字，五个格子同排不增高不挤行
+        if (label.contains("歌词")) return "歌词";
         if (label.contains("本地歌单")) return "本地";
         if (label.contains("歌单")) return "收藏";
         if (label.contains("下载")) return "下载";

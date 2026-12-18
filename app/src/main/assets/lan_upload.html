@@ -275,6 +275,20 @@ html.has-bg::after{
   background:linear-gradient(90deg,var(--accent),var(--accent-bright));transition:width .5s linear}
 .now .times{display:flex;justify-content:space-between;font-size:10.5px;
   color:var(--fg-dim);margin-top:3px;font-variant-numeric:tabular-nums}
+/* 右上角控制栏（2026-12-13）：独占一行贴右，不压歌名 */
+.now .nowctl{grid-column:1 / -1;display:flex;justify-content:flex-end;gap:6px;
+  margin:-2px 0 2px}
+.nbtn{
+  width:25px;height:25px;padding:0;border-radius:8px;cursor:pointer;
+  display:grid;place-items:center;
+  background:var(--panel);border:1px solid var(--stroke);color:var(--fg);
+  transition:background .15s,transform .1s,opacity .15s;
+}
+.nbtn svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;
+  stroke-linecap:round;stroke-linejoin:round}
+.nbtn:hover{background:var(--accent-dim);border-color:var(--accent-edge);color:var(--accent)}
+.nbtn:active{transform:scale(.9)}
+.now.remote .nbtn{opacity:.35;pointer-events:none}
 
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:9px}
 .tile{
@@ -289,6 +303,19 @@ html.has-bg::after{
   margin-top:7px;overflow:hidden}
 .tile .meter > i{display:block;height:100%;border-radius:99px;
   background:var(--accent);transition:width .4s}
+
+/* 音量卡片（2026-12-13）：滚轮 / 拖动 / 点击都能调，只对本机生效 */
+.tile.vol{
+  position:relative;cursor:ew-resize;touch-action:none;
+  user-select:none;-webkit-user-select:none;
+  transition:border-color .15s,background .15s;
+}
+.tile.vol:hover{border-color:var(--accent-edge)}
+.tile.vol.adjust{border-color:var(--accent-edge);background:var(--accent-dim)}
+.tile.vol .meter{pointer-events:none}
+.tile.vol .sub{color:var(--accent)}
+.tile.vol.remote{cursor:not-allowed;opacity:.6}
+.tile.vol.remote .sub{color:var(--fg-dim)}
 
 .sheet .hint{margin:11px 0 0;text-align:center;color:var(--fg-dim);font-size:11px}
 
@@ -529,7 +556,18 @@ body{padding:0;align-items:stretch}
     <button class="devchip on" data-i="0">本机</button>
   </div>
 
-  <div class="now">
+  <div class="now" id="nowCard">
+    <div class="nowctl" id="nowCtl">
+      <button class="nbtn" data-act="prev" title="上一首" aria-label="上一首">
+        <svg viewBox="0 0 24 24"><path d="M19 6v12L9 12z" fill="currentColor" stroke="none"/><path d="M5 5v14"/></svg>
+      </button>
+      <button class="nbtn" data-act="toggle" id="nowToggle" title="播放 / 暂停" aria-label="播放或暂停">
+        <svg viewBox="0 0 24 24"><path id="nowToggleIcon" d="M8 5v14l11-7z" fill="currentColor" stroke="none"/></svg>
+      </button>
+      <button class="nbtn" data-act="next" title="下一首" aria-label="下一首">
+        <svg viewBox="0 0 24 24"><path d="M5 6v12l10-6z" fill="currentColor" stroke="none"/><path d="M19 5v14"/></svg>
+      </button>
+    </div>
     <div class="cover" id="monCover">♪</div>
     <div style="min-width:0">
       <div class="t1" id="monSong">未在播放</div>
@@ -545,9 +583,10 @@ body{padding:0;align-items:stretch}
       <div class="v" id="monState">—</div>
       <div class="sub" id="monStateSub">播放 / 暂停</div>
     </div>
-    <div class="tile">
+    <div class="tile vol" id="monVolTile">
       <div class="k">音量</div>
       <div class="v" id="monVol">—</div>
+      <div class="sub" id="monVolHint">滚轮或拖动可调</div>
       <div class="meter"><i id="monVolBar"></i></div>
     </div>
     <div class="tile">
@@ -556,9 +595,9 @@ body{padding:0;align-items:stretch}
       <div class="sub" id="monBatSub">—</div>
     </div>
     <div class="tile">
-      <div class="k">网络</div>
-      <div class="v" id="monNet">—</div>
-      <div class="sub" id="monNetSub">—</div>
+      <div class="k">今日播放</div>
+      <div class="v" id="monToday">0:00</div>
+      <div class="sub" id="monTodaySub">净时长 · 暂停不计</div>
     </div>
     <div class="tile">
       <div class="k">内存</div>
@@ -614,8 +653,11 @@ const ui = {
   monBar: $('monBar'), monPos: $('monPos'), monDur: $('monDur'),
   monState: $('monState'), monStateSub: $('monStateSub'),
   monVol: $('monVol'), monVolBar: $('monVolBar'),
+  monVolTile: $('monVolTile'), monVolHint: $('monVolHint'),
+  nowCard: $('nowCard'), nowCtl: $('nowCtl'), nowToggle: $('nowToggle'),
+  nowToggleIcon: $('nowToggleIcon'),
   monBat: $('monBat'), monBatSub: $('monBatSub'),
-  monNet: $('monNet'), monNetSub: $('monNetSub'),
+  monToday: $('monToday'), monTodaySub: $('monTodaySub'),
   monMem: $('monMem'), monMemSub: $('monMemSub'),
   monCpu: $('monCpu'), monCpuSub: $('monCpuSub'),
   monTimer: $('monTimer'), monTimerSub: $('monTimerSub'),
@@ -770,6 +812,16 @@ function clock(ms){
   if (!ms || ms < 0) ms = 0;
   const s = Math.floor(ms / 1000);
   return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+}
+/* 今日播放净时长：精确到秒。不足 1 小时给「分:秒」，超过 1 小时给「时:分:秒」。 */
+function hms(ms){
+  if (!ms || ms < 0 || !isFinite(ms)) ms = 0;
+  const total = Math.floor(ms / 1000);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const sec = total % 60;
+  const two = n => String(n).padStart(2, '0');
+  return h > 0 ? h + ':' + two(m) + ':' + two(sec) : m + ':' + two(sec);
 }
 function stem(name){ return name.replace(/\.[^.]+$/, ''); }
 function kind(name){
@@ -961,14 +1013,25 @@ function applyStatus(d){
   ui.monStateSub.textContent = d.playMode || '—';
 
   const vol = typeof d.volume === 'number' ? d.volume : -1;
-  ui.monVol.textContent = vol >= 0 ? vol + '%' : '—';
-  ui.monVolBar.style.width = vol >= 0 ? vol + '%' : '0%';
+  // 2026-12-13：刚在卡片上滚过 / 拖过时按自己的目标值显示 —— SSE 与轮询都有一秒延迟，
+  // 不挡住会把旧值盖回来，表现为音量数字「弹回去」
+  if (!(volHold.until > Date.now() && volHold.value >= 0)) {
+    volState.percent = vol;
+    paintVolume(vol);
+  }
+
+  // 播放 / 暂停图标跟着状态走（刚点完控制栏的 1.5 秒内不覆盖，避免图标来回跳）
+  playing = !!d.playing;
+  if (ctlHold.until < Date.now()) paintToggle(playing);
 
   ui.monBat.textContent = typeof d.battery === 'number' ? d.battery + '%' : '—';
   ui.monBatSub.textContent = d.charging ? '充电中' : (d.battery >= 0 ? '未充电' : '—');
 
-  ui.monNet.textContent = d.network || '—';
-  ui.monNetSub.textContent = d.networkDetail || '';
+  // 2026-12-12：网络项换成今日播放净时长（设备端按天累计，暂停不计时）
+  if (ui.monToday){
+    ui.monToday.textContent = hms(d.todayPlayMs);
+    ui.monTodaySub.textContent = d.playing ? '计时中 · 暂停不计' : '净时长 · 暂停不计';
+  }
 
   // 2026-11-21：内存 / CPU（设备端 /proc 采样）
   if (ui.monMem) {
@@ -1009,6 +1072,173 @@ async function fetchStatus(){
   } catch(e){
     setConn(false);
     ui.monHint.textContent = '读不到手表状态：' + e.message;
+  }
+}
+
+/* ---------- 音量 / 播放控制（2026-12-13）：只对本机手表生效 ---------- */
+const VOL_STEP = 2;                 // 滚轮一格 = 2 个百分点
+const PLAY_ICON = 'M8 5v14l11-7z';
+const PAUSE_ICON = 'M8 5h3v14H8zM13 5h3v14h-3z';
+
+const volState = { percent: -1, timer: 0 };
+// 本地刚调过的一段时间内锁住显示，挡住每秒推来的旧值
+const volHold = { value: -1, until: 0 };
+const ctlHold = { until: 0 };
+let playing = false;
+
+/** 当前选中的是不是本机（远端设备一律不能操作）。 */
+function localOnly(){ return !S.monBase; }
+
+function paintVolume(p){
+  if (typeof p !== 'number' || p < 0){
+    ui.monVol.textContent = '—';
+    ui.monVolBar.style.width = '0%';
+    return;
+  }
+  ui.monVol.textContent = p + '%';
+  ui.monVolBar.style.width = p + '%';
+}
+
+function paintToggle(isPlaying){
+  if (ui.nowToggleIcon){
+    ui.nowToggleIcon.setAttribute('d', isPlaying ? PAUSE_ICON : PLAY_ICON);
+  }
+}
+
+/** 选中远端时把音量卡片与控制栏一起锁掉，防止误操作别的表。 */
+function setLocalControls(){
+  const local = localOnly();
+  if (ui.monVolTile) ui.monVolTile.classList.toggle('remote', !local);
+  if (ui.nowCard) ui.nowCard.classList.toggle('remote', !local);
+  if (ui.monVolHint){
+    ui.monVolHint.textContent = local ? '滚轮或拖动可调' : '仅本机可调';
+  }
+}
+
+function queueVolume(percent){
+  const p = Math.max(0, Math.min(100, Math.round(percent)));
+  if (p === volState.percent) return;
+  volState.percent = p;
+  volHold.value = p;
+  volHold.until = Date.now() + 1300;
+  paintVolume(p);
+  // 拖动 / 滚轮会连发，110ms 合并成一次请求，只写最后一个值
+  if (volState.timer) clearTimeout(volState.timer);
+  volState.timer = setTimeout(() => { volState.timer = 0; pushVolume(p); }, 110);
+}
+
+async function pushVolume(p){
+  try {
+    const r = await fetch('/api/volume', {
+      method: 'POST', cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ percent: p })
+    });
+    const d = await r.json();
+    if (d && d.ok && typeof d.percent === 'number'){
+      // 以手表实际落下的格位为准：2% 的细调可能被 15 格音量吞掉，显示要跟真的音量一致
+      volState.percent = d.percent;
+      volHold.value = d.percent;
+      volHold.until = Date.now() + 1000;
+      paintVolume(d.percent);
+    }
+  } catch(e){
+    ui.monHint.textContent = '调音量失败：' + e.message;
+  }
+}
+
+/* 滚轮：光标停在音量卡片里才算数（wheel 事件就是发给卡片本身的） */
+let wheelAcc = 0, wheelIdle = 0;
+function onVolWheel(e){
+  if (!localOnly()) return;
+  e.preventDefault();
+  const raw = e.deltaMode === 1 ? e.deltaY * 33
+            : (e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY);
+  if (!raw) return;
+  wheelAcc += raw;
+  const NOTCH = 100;                 // 一格滚轮 ≈ 100（Windows / Chrome 的常见步长）
+  let steps = Math.trunc(wheelAcc / NOTCH);
+  if (!steps){
+    // 触控板会给很多小 delta：先攒着，停手后清掉零头，避免慢慢漂移
+    if (wheelIdle) clearTimeout(wheelIdle);
+    wheelIdle = setTimeout(() => { wheelAcc = 0; }, 160);
+    return;
+  }
+  wheelAcc -= steps * NOTCH;
+  steps = Math.max(-5, Math.min(5, steps));   // 飞梭 / 惯性滚动别一口气跳到头
+  const base = (volHold.until > Date.now() && volHold.value >= 0)
+      ? volHold.value
+      : (volState.percent >= 0 ? volState.percent : 0);
+  queueVolume(base - steps * VOL_STEP);      // 往上滚（deltaY 负）= 加音量
+  if (wheelIdle) clearTimeout(wheelIdle);
+  wheelIdle = setTimeout(() => { wheelAcc = 0; }, 220);
+}
+
+/** 横向位置 → 音量百分比（用进度条的实际宽度当轨道，跟视觉一致） */
+function volFromX(x){
+  const track = ui.monVolTile ? ui.monVolTile.querySelector('.meter') : null;
+  const el = track || ui.monVolTile;
+  if (!el) return null;
+  const r = el.getBoundingClientRect();
+  if (r.width <= 0) return null;
+  return Math.round(Math.max(0, Math.min(1, (x - r.left) / r.width)) * 100);
+}
+
+function bindVolTile(){
+  const tile = ui.monVolTile;
+  if (!tile) return;
+  tile.addEventListener('wheel', onVolWheel, { passive: false });
+
+  let dragging = false;
+  tile.addEventListener('pointerdown', e => {
+    if (!localOnly() || e.button === 2) return;
+    const p = volFromX(e.clientX);
+    if (p == null) return;
+    dragging = true;
+    tile.classList.add('adjust');
+    try { tile.setPointerCapture(e.pointerId); } catch(err) {}
+    queueVolume(p);                           // 点击即定位
+    e.preventDefault();
+  });
+  tile.addEventListener('pointermove', e => {
+    if (!dragging) return;
+    const p = volFromX(e.clientX);
+    if (p != null) queueVolume(p);            // 按住拖动 = 连续跟手
+  });
+  const end = e => {
+    if (!dragging) return;
+    dragging = false;
+    tile.classList.remove('adjust');
+    try { tile.releasePointerCapture(e.pointerId); } catch(err) {}
+  };
+  tile.addEventListener('pointerup', end);
+  tile.addEventListener('pointercancel', end);
+}
+
+function bindNowCtl(){
+  if (!ui.nowCtl) return;
+  ui.nowCtl.addEventListener('click', e => {
+    const btn = e.target.closest ? e.target.closest('.nbtn') : null;
+    if (!btn || !localOnly()) return;
+    driveControl(btn.dataset.act);
+  });
+}
+
+async function driveControl(act){
+  if (act === 'toggle'){
+    // 先翻图标给个即时反馈，状态推回来（1 秒后）再以手表为准
+    playing = !playing;
+    paintToggle(playing);
+    ctlHold.until = Date.now() + 1500;
+  }
+  try {
+    await fetch('/api/control', {
+      method: 'POST', cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: act })
+    });
+  } catch(e){
+    ui.monHint.textContent = '控制失败：' + e.message;
   }
 }
 
@@ -1434,6 +1664,14 @@ function selectMonitor(index){
   if (S.sse){ try { S.sse.close(); } catch (e) {} S.sse = null; }
   if (S.pollTimer){ clearInterval(S.pollTimer); S.pollTimer = null; }
 
+  // 换设备：每台表的水位 / 播放状态都不一样，本地缓存与图标锁一律清掉
+  volState.percent = -1;
+  volHold.value = -1;
+  volHold.until = 0;
+  ctlHold.until = 0;
+  wheelAcc = 0;
+  setLocalControls();
+
   // 本机也走 1 秒轮询：SSE 在部分手机浏览器会静默断流，靠它兜底不现实
   fetchStatus();
   S.pollTimer = setInterval(fetchStatus, 1000);
@@ -1472,6 +1710,8 @@ count = function(){ _count(); refresh(); };
 
 W.chosen.add('self');      // 默认发给本机手表，打开就能用
 refresh(); setMode('send');
+bindVolTile();             // 音量卡片的滚轮 / 拖动 / 点击
+bindNowCtl();              // 音乐卡片右上角的播放控制栏
 buildMonChips();
 </script>
 </body>

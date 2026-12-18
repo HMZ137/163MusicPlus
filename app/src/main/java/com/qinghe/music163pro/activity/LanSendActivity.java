@@ -2,17 +2,23 @@ package com.qinghe.music163pro.activity;
 
 import android.content.Intent;
 import android.database.Cursor;
+import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
+import android.util.TypedValue;
 import android.view.Gravity;
-import android.view.ViewGroup;
 import android.widget.LinearLayout;
+import android.widget.RelativeLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
+import com.google.android.material.button.MaterialButton;
 import com.qinghe.music163pro.R;
 import com.qinghe.music163pro.util.LanDiscovery;
 import com.qinghe.music163pro.util.LanTransferServer;
+import com.qinghe.music163pro.util.M3Ui;
+import com.qinghe.music163pro.util.ThemeManager;
 import com.qinghe.music163pro.util.UiKit;
 import com.qinghe.music163pro.util.WatchBackButton;
 import com.qinghe.music163pro.util.WatchMenuDialog;
@@ -27,11 +33,18 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 手表端「发送文件」（2026-11-28 组网互传 / 二次改版）。
+ * 手表端「发送文件」（2026-11-28 组网互传；2026-12-12 M3E 重做）。
  *
- * <p>文件选择改用<b>系统文件选择器</b>（SAF，任意目录都能选），不再只扫 Music / TransFiles；
- * 设备列表沿用统一的 {@link WatchMenuDialog}，页面样式与「局域网传歌」一致
- * （卡片行 + 强调色大圆角按钮）。</p>
+ * <p>文件选择改用<b>系统文件选择器</b>（SAF，任意目录都能选），不再只扫 Music / TransFiles。</p>
+ *
+ * <p><b>这次重做只动版式，不动收发逻辑</b>：改版前是「居中标题 + 两张自带底色的行卡 +
+ * 一行灰字 + 一个手搓圆角按钮」，行卡是 {@code bg_card_tile}（自带内缩 + 1dp 描边），
+ * 和「局域网传歌 / 音乐信息」的 M3E 分组卡不是一套皮。现在统一成：</p>
+ * <ul>
+ *   <li>分组标题 {@link M3Ui#sectionLabel}；</li>
+ *   <li>每组一张 {@link M3Ui#card}，卡内用可点行（目标 / 文件）与正文（进度）；</li>
+ *   <li>主按钮走 {@link UiKit#m3Button}（胶囊 + 主色），不再自绘 GradientDrawable。</li>
+ * </ul>
  */
 public class LanSendActivity extends BaseWatchActivity {
 
@@ -51,9 +64,11 @@ public class LanSendActivity extends BaseWatchActivity {
     }
 
     private TextView tvDevice;
+    private TextView tvDeviceSub;
     private TextView tvFiles;
+    private TextView tvFilesSub;
     private TextView tvProgress;
-    private TextView btnSend;
+    private MaterialButton btnSend;
 
     private LanDiscovery.Peer target;
     /** 目标是「网页端」：文件复制到 TransFiles 并登记进收件箱，网页可下载。 */
@@ -65,98 +80,87 @@ public class LanSendActivity extends BaseWatchActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(UiKit.COLOR_BG_SURFACE);
+        scroll.setFillViewport(true);
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(getResources().getColor(R.color.bg_dark));
-        root.setPadding(dpToPx(8), dpToPx(6), dpToPx(8), dpToPx(10));
+        root.setPadding(M3Ui.px(this, 12), 0, M3Ui.px(this, 12), M3Ui.px(this, 24));
+        scroll.addView(root);
+        setContentView(scroll);
+
+        RelativeLayout titleBar = new RelativeLayout(this);
+        titleBar.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        WatchBackButton.applyTitleBarInset(this, titleBar);
 
         TextView title = new TextView(this);
         title.setText("发送文件");
-        title.setTextColor(com.qinghe.music163pro.util.ThemeManager.onSurface(this));
-        title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,
+        title.setTextColor(ThemeManager.onSurface(this));
+        title.setTextSize(TypedValue.COMPLEX_UNIT_PX,
                 getResources().getDimensionPixelSize(R.dimen.watch_title_text_size));
+        title.setTypeface(null, Typeface.BOLD);
         title.setGravity(Gravity.CENTER);
-        title.setPadding(0, dpToPx(4), 0, dpToPx(10));
-        root.addView(title, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        WatchBackButton.applyTitleBarInset(this, title);
+        title.setLayoutParams(new RelativeLayout.LayoutParams(
+                RelativeLayout.LayoutParams.MATCH_PARENT,
+                RelativeLayout.LayoutParams.WRAP_CONTENT));
+        titleBar.addView(title);
+        root.addView(titleBar);
+        WatchBackButton.alignTitleStart(this, title);
 
-        LinearLayout rowDevice = addRow(root, "目标设备", "点这里扫描同一 Wi-Fi 的设备");
-        tvDevice = (TextView) rowDevice.getChildAt(1);
-        rowDevice.setOnClickListener(v -> scanDevices());
+        // ── 组 1：发给谁 ──
+        LinearLayout targetCard = M3Ui.section(root, "发给谁");
+        LinearLayout deviceRow = M3Ui.actionRow(targetCard,
+                "选择目标设备", "扫描同一 Wi-Fi 的手表或网页端", this::scanDevices);
+        // actionRow 的标题 / 副标题由 clickableRow 生成：标题是第 0 个子 View 的第 0 个子 View，
+        // 这里直接按结构取回来，供扫描完刷新文案（不额外造一套行）。
+        tvDevice = firstTextOf(deviceRow, 0);
+        tvDeviceSub = firstTextOf(deviceRow, 1);
 
-        LinearLayout rowFiles = addRow(root, "待发文件", "点这里打开系统文件选择器");
-        tvFiles = (TextView) rowFiles.getChildAt(1);
-        rowFiles.setOnClickListener(v -> pickFiles());
+        // ── 组 2：发什么 ──
+        LinearLayout fileCard = M3Ui.section(root, "发什么");
+        LinearLayout fileRow = M3Ui.actionRow(fileCard,
+                "选择文件", "打开系统文件选择器，可多选", this::pickFiles);
+        tvFiles = firstTextOf(fileRow, 0);
+        tvFilesSub = firstTextOf(fileRow, 1);
 
-        tvProgress = new TextView(this);
-        tvProgress.setTextColor(com.qinghe.music163pro.util.ThemeManager.onSurfaceVariant(this));
-        tvProgress.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 10);
-        tvProgress.setPadding(dpToPx(10), dpToPx(8), dpToPx(10), dpToPx(4));
-        tvProgress.setText("先选目标设备，再选文件");
-        root.addView(tvProgress);
+        // ── 组 3：进度 ──
+        LinearLayout progressCard = M3Ui.section(root, "进度");
+        tvProgress = M3Ui.body(progressCard, "先选目标设备，再选文件");
 
-        // 与「局域网传歌」主按钮同款：强调色 + 大圆角
-        btnSend = new TextView(this);
-        btnSend.setText("发送");
-        btnSend.setTextColor(0xFF1D1D1D);
-        btnSend.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, px(15));
-        btnSend.setGravity(Gravity.CENTER);
-        btnSend.setPadding(px(10), px(12), px(10), px(12));
-        android.graphics.drawable.GradientDrawable bg =
-                new android.graphics.drawable.GradientDrawable();
-        bg.setColor(UiKit.COLOR_ACCENT);
-        bg.setCornerRadius(UiKit.dp(this, UiKit.DP_BUTTON_RADIUS));
-        btnSend.setBackground(bg);
-        btnSend.setClickable(true);
-        btnSend.setFocusable(true);
+        btnSend = UiKit.m3Button(this, "发送", true);
+        btnSend.setTextSize(TypedValue.COMPLEX_UNIT_PX, M3Ui.px(this, 16));
         btnSend.setOnClickListener(v -> startSend());
         LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        btnLp.setMargins(0, px(8), 0, px(4));
-        btnSend.setLayoutParams(btnLp);
-        root.addView(btnSend);
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        btnLp.topMargin = M3Ui.px(this, 4);
+        root.addView(btnSend, btnLp);
 
-        setContentView(root);
         refreshSummary();
     }
 
-    /** 一行「标题 + 说明」卡片；说明是第 1 个子 View。 */
-    private LinearLayout addRow(LinearLayout root, String title, String sub) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.VERTICAL);
-        // bg_card_tile 是 InsetDrawable：必须先设背景再补 padding（否则 padding 被
-        // drawable 的 inset 6dp/3dp 覆盖）
-        row.setBackgroundResource(R.drawable.bg_card_tile);
-        row.setPadding(dpToPx(14), dpToPx(9), dpToPx(14), dpToPx(9));
-        row.setClickable(true);
-        row.setFocusable(true);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dpToPx(6);
-        row.setLayoutParams(lp);
-
-        TextView t = new TextView(this);
-        t.setText(title);
-        t.setTextColor(com.qinghe.music163pro.util.ThemeManager.onSurface(this));
-        t.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13);
-        row.addView(t);
-
-        TextView subView = new TextView(this);
-        subView.setText(sub);
-        subView.setTextColor(com.qinghe.music163pro.util.ThemeManager.onSurfaceVariant(this));
-        subView.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 10);
-        subView.setPadding(0, dpToPx(2), 0, 0);
-        row.addView(subView);
-
-        root.addView(row);
-        return row;
+    /**
+     * 取可点行里的第 {@code index} 个 TextView（0 = 标题，1 = 副标题）。
+     *
+     * <p>这样刷新文案不用另存一套排版，行本身还是 M3Ui 出的那一份。</p>
+     */
+    private static TextView firstTextOf(LinearLayout row, int index) {
+        if (row.getChildCount() == 0 || !(row.getChildAt(0) instanceof LinearLayout)) {
+            return null;
+        }
+        LinearLayout column = (LinearLayout) row.getChildAt(0);
+        if (index < 0 || index >= column.getChildCount()) {
+            return null;
+        }
+        return column.getChildAt(index) instanceof TextView
+                ? (TextView) column.getChildAt(index) : null;
     }
 
     // ==================== 选设备 ====================
 
     private void scanDevices() {
-        tvDevice.setText("正在扫描…");
+        setRowText(tvDevice, tvDeviceSub, "正在扫描…", "同一 Wi-Fi 下的设备，几秒就好");
         new Thread(() -> {
             String selfIp = LanTransferServer.getLanAddress(LanSendActivity.this);
             int selfPort = 0;
@@ -173,9 +177,6 @@ public class LanSendActivity extends BaseWatchActivity {
                 if (isFinishing()) {
                     return;
                 }
-                if (peers.isEmpty()) {
-                    tvDevice.setText("没发现其它手表；点这里仍可发给「网页端」");
-                }
                 // 第 0 项固定是「网页端」：手表不能主动推给浏览器，
                 // 选它就把文件登记进收件箱，网页「已接收」里能直接下载
                 String[] labels = new String[peers.size() + 1];
@@ -184,8 +185,12 @@ public class LanSendActivity extends BaseWatchActivity {
                     LanDiscovery.Peer p = peers.get(i);
                     labels[i + 1] = p.name + " · " + p.ip + ":" + p.port;
                 }
-                tvDevice.setText((peers.isEmpty() ? "没发现其它手表" : "发现 " + peers.size() + " 台")
-                        + "，点这里重选");
+                if (target == null && !webTarget) {
+                    setRowText(tvDevice, tvDeviceSub,
+                            "选择目标设备",
+                            peers.isEmpty() ? "没发现其它手表，仍可发给网页端"
+                                    : "发现 " + peers.size() + " 台，点这里选");
+                }
                 WatchMenuDialog.show(this, "选择设备", labels, which -> {
                     if (which == 0) {
                         target = null;
@@ -275,15 +280,29 @@ public class LanSendActivity extends BaseWatchActivity {
 
     private void refreshSummary() {
         if (webTarget) {
-            tvDevice.setText("网页端（浏览器下载）· 点这里重选");
+            setRowText(tvDevice, tvDeviceSub, "网页端（浏览器下载）", "点这里重选");
         } else if (target != null) {
-            tvDevice.setText(target.name + " · " + target.ip + ":" + target.port + "（点击重选）");
+            setRowText(tvDevice, tvDeviceSub, target.name, target.ip + ":" + target.port + " · 点这里重选");
         }
-        tvFiles.setText(picked.isEmpty() ? "点这里打开系统文件选择器"
-                : picked.size() + " 个文件：" + picked.get(0).name
-                + (picked.size() > 1 ? " 等" : ""));
+        if (picked.isEmpty()) {
+            setRowText(tvFiles, tvFilesSub, "选择文件", "打开系统文件选择器，可多选");
+        } else {
+            setRowText(tvFiles, tvFilesSub,
+                    picked.size() + " 个文件",
+                    picked.get(0).name + (picked.size() > 1 ? " 等" : ""));
+        }
         boolean ready = (webTarget || target != null) && !picked.isEmpty() && !sending;
         btnSend.setAlpha(ready ? 1f : 0.45f);
+    }
+
+    /** 同时改一行可点行的标题与副标题（副标题可能不存在）。 */
+    private static void setRowText(TextView title, TextView sub, String t, String s) {
+        if (title != null) {
+            title.setText(t);
+        }
+        if (sub != null) {
+            sub.setText(s);
+        }
     }
 
     private void startSend() {
@@ -345,7 +364,7 @@ public class LanSendActivity extends BaseWatchActivity {
                     + "：" + f.name));
             java.io.File out = new java.io.File(dir, f.name);
             try (InputStream in = getContentResolver().openInputStream(f.uri);
-                 java.io.OutputStream os = new java.io.FileOutputStream(out)) {
+                 OutputStream os = new java.io.FileOutputStream(out)) {
                 if (in == null) {
                     continue;
                 }

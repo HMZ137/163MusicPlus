@@ -258,7 +258,19 @@ public final class AiLyricAnalyzer {
                     json = json.substring(nl + 1, end);
                 }
             }
-            JSONObject root = new JSONObject(json);
+            JSONObject root;
+            try {
+                root = new JSONObject(json);
+            } catch (Exception first) {
+                // 2026-12-11：自定义 OpenAI 兼容服务没有 json_object 约束，常在 JSON 前后
+                // 夹一句「好的，以下是结果：」；截第一个 { 到最后一个 } 再试一次。
+                int start = json.indexOf('{');
+                int end2 = json.lastIndexOf('}');
+                if (start < 0 || end2 <= start) {
+                    return null;
+                }
+                root = new JSONObject(json.substring(start, end2 + 1));
+            }
             ParsedBatch parsed = new ParsedBatch();
 
             JSONArray arr = root.optJSONArray("lines");

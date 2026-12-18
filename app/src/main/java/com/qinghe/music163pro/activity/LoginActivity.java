@@ -328,14 +328,42 @@ public class LoginActivity extends BaseWatchActivity {
                     "还没有 Cookie 可导出，请先扫码登录或粘贴后保存");
             return;
         }
-        // 2026-11-28：文案压缩 + 字号 60%，避免小屏上正文把按钮挤出去
+        // 2026-12-12：导出改为二次确认。
+        // 第一步说风险（本弹窗），第二步说「写到哪、怎么加密」（confirmWriteBackup）。
+        // 两件事分开问，比在一个弹窗里堆 3 段话更容易读。
+        // 2026-12-12：文案固定成 4 行（硬换行）。
+        // 两个确认框都走 smallContent()（正文档 0.88）+ 4 行，行数一致 ⇒ 卡片高度几乎相同，
+        // 不会出现「点继续之后弹窗突然长高／变矮」。硬换行也让不同机型上的换行位置可控。
         com.qinghe.music163pro.util.WatchPopup popup =
                 com.qinghe.music163pro.util.WatchPopup.create(this)
                         .title("安全提示")
-                        .content("Cookie 等同账号凭证，导出后请勿外传。确认导出？")
+                        .content("Cookie 就是钥匙\n"
+                                + "外传等于交出账号\n"
+                                + "导出前请确认本机\n"
+                                + "无可疑应用读存储")
                         .smallContent()
                         .cancelButton();
-        popup.button("确认导出", com.qinghe.music163pro.util.WatchPopup.STYLE_PRIMARY,
+        // 「继续」标红：这一步是走向把凭证落盘的岔路口，按危险动作着色。
+        popup.button("继续", com.qinghe.music163pro.util.WatchPopup.STYLE_DANGER,
+                this::confirmWriteBackup);
+        popup.show();
+    }
+
+    /** 导出的第二步确认：明确写到哪里、文件是否加密。 */
+    private void confirmWriteBackup() {
+        boolean overwriting = CookieBackup.exists(this);
+        // 「写入 / 覆盖」都是两个字，换行位置与总行数不变 —— 覆盖与否不会让卡片变高。
+        String verb = overwriting ? "覆盖" : "写入";
+        com.qinghe.music163pro.util.WatchPopup popup =
+                com.qinghe.music163pro.util.WatchPopup.create(this)
+                        .title("确认导出")
+                        .content(verb + " 163Music/\n"
+                                + "cookie.txt，\n"
+                                + "已加密；一旦外流\n"
+                                + "账号可能被接管")
+                        .smallContent()
+                        .cancelButton();
+        popup.button("写入", com.qinghe.music163pro.util.WatchPopup.STYLE_PRIMARY,
                 this::doExportCookie);
         popup.show();
     }
@@ -433,6 +461,8 @@ public class LoginActivity extends BaseWatchActivity {
                 return "未找到备份文件，请先在原设备上「导出 Cookie」";
             case EMPTY_COOKIE:
                 return "还没有 Cookie 可导出";
+            case DECRYPT_FAILED:
+                return "备份文件已加密，但解密失败（文件可能被改过）";
             case IO_ERROR:
                 return "读写备份文件失败";
             case OK:

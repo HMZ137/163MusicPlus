@@ -53,7 +53,11 @@ public class TopListDetailActivity extends BaseWatchActivity {
         root.setBackgroundColor(com.qinghe.music163pro.util.UiKit.COLOR_BG_SURFACE);
         root.setPadding(px(6), px(6), px(6), px(6));
 
-        // Title
+        // Title 行（2026-12-12：右侧加随机播放图标，标题从居中改为让位布局）
+        android.widget.RelativeLayout titleBar = new android.widget.RelativeLayout(this);
+        titleBar.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
         TextView title = new TextView(this);
         title.setText(playlistName != null ? playlistName : "排行榜");
         title.setTextColor(0xFFFFFFFF);
@@ -62,7 +66,31 @@ public class TopListDetailActivity extends BaseWatchActivity {
         title.setPadding(0, 0, 0, px(6));
         title.setSingleLine(true);
         title.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        root.addView(title);
+        android.widget.RelativeLayout.LayoutParams titleLp =
+                new android.widget.RelativeLayout.LayoutParams(
+                        android.widget.RelativeLayout.LayoutParams.MATCH_PARENT,
+                        android.widget.RelativeLayout.LayoutParams.WRAP_CONTENT);
+        titleLp.addRule(android.widget.RelativeLayout.CENTER_VERTICAL);
+        titleLp.setMargins(0, 0, px(40), 0);
+        title.setLayoutParams(titleLp);
+        titleBar.addView(title);
+
+        ImageView btnShuffle = com.qinghe.music163pro.util.ShufflePlay.button(this,
+                () -> new ArrayList<>(displayList));
+        android.widget.RelativeLayout.LayoutParams shuffleLp =
+                new android.widget.RelativeLayout.LayoutParams(px(34), px(34));
+        shuffleLp.addRule(android.widget.RelativeLayout.ALIGN_PARENT_END);
+        shuffleLp.addRule(android.widget.RelativeLayout.CENTER_VERTICAL);
+        btnShuffle.setLayoutParams(shuffleLp);
+        titleBar.addView(btnShuffle);
+        btnShuffle.setOnClickListener(v -> {
+            if (com.qinghe.music163pro.util.ShufflePlay.start(
+                    this, new ArrayList<>(displayList))) {
+                startActivity(new Intent(this, MainActivity.class));
+                finish();
+            }
+        });
+        root.addView(titleBar);
 
         lvSongs = new ListView(this);
         lvSongs.setDividerHeight(1);
@@ -73,7 +101,8 @@ public class TopListDetailActivity extends BaseWatchActivity {
         root.addView(lvSongs);
 
         setContentView(root);
-        com.qinghe.music163pro.util.WatchBackButton.applyTitleBarInset(this, title);
+        com.qinghe.music163pro.util.WatchBackButton.applyTitleBarInset(this, titleBar);
+        com.qinghe.music163pro.util.WatchBackButton.alignTitleStart(this, title);
 
         adapter = new ArrayAdapter<Song>(this, R.layout.item_song, R.id.tv_item_name, displayList) {
             @Override

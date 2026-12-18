@@ -630,8 +630,11 @@ public class PlaylistDetailActivity extends BaseWatchActivity {
         actions.add(() -> setSortMode(2));
         labels.add("排序：按专辑");
         actions.add(() -> setSortMode(3));
-        labels.add("A-Z 跳转");
+        labels.add("按字母查找");
         actions.add(this::openLetterPicker);
+        // 2026-12-12：所有歌曲列表统一提供随机播放（放在排序项之后，避免打乱上面的选中高亮下标）
+        labels.add("随机播放");
+        actions.add(this::playShuffled);
         // 任务 6（2026-11-21）：队列里有「下一首播放」时提供清空入口
         com.qinghe.music163pro.player.MusicPlayerManager pm =
                 com.qinghe.music163pro.player.MusicPlayerManager.getInstance();
@@ -671,6 +674,30 @@ public class PlaylistDetailActivity extends BaseWatchActivity {
                         actions.get(which).run();
                     }
                 });
+    }
+
+    /**
+     * 随机播放整份歌单（2026-12-12）。
+     *
+     * <p>队列换成洗牌后的副本，来源信息照旧带上 —— 听歌打卡、队列标题都还认得这是哪个歌单。
+     * 同时切到 RANDOM 模式，后续自动切歌继续随机。</p>
+     */
+    private void playShuffled() {
+        if (displayList.isEmpty()) {
+            com.qinghe.music163pro.util.UiKit.toast(this, "歌单里还没有歌曲");
+            return;
+        }
+        List<Song> shuffled = new ArrayList<>(displayList);
+        java.util.Collections.shuffle(shuffled);
+        playerManager.setPlaylistFromSource(shuffled, 0,
+                playlistId, playlistName, trackCount, creator,
+                creatorUserId, isLikedPlaylist);
+        playerManager.setPlayMode(MusicPlayerManager.PlayMode.RANDOM);
+        playerManager.playCurrent();
+        Intent intent = new Intent(this, MainActivity.class);
+        intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        startActivity(intent);
+        finish();
     }
 
     private void setSortMode(int mode) {
@@ -723,38 +750,36 @@ public class PlaylistDetailActivity extends BaseWatchActivity {
         startActivityForResult(intent, REQUEST_LETTER_PICKER);
     }
 
-    /** 按当前显示顺序建立「首字母 → 第一首下标」的分组（LinkedHashMap 保持字母出现顺序）。 */
+    /** 按当前显示顺序建立「首字母 → 第一首下标」的分组（口径与本地音乐页一致，连续段切分）。 */
     private void buildLetterGroups() {
+        java.util.List<String> names = new ArrayList<>(displayList.size());
+        for (Song song : displayList) {
+            names.add(song == null || song.getName() == null ? "" : song.getName());
+        }
+        com.qinghe.music163pro.util.LetterGroups groups =
+                com.qinghe.music163pro.util.LetterGroups.fromNames(names);
         groupLetters.clear();
-        java.util.LinkedHashMap<Character, int[]> groups = new java.util.LinkedHashMap<>();
-        for (int i = 0; i < displayList.size(); i++) {
-            Song song = displayList.get(i);
-            String label = ScriptSort.groupLabel(
-                    song == null || song.getName() == null ? "" : song.getName());
-            char letter = label == null || label.isEmpty() ? '#' : label.charAt(0);
-            int[] slot = groups.get(letter);
-            if (slot == null) {
-                groups.put(letter, new int[]{i, 1});
-            } else {
-                slot[1]++;
+        groupLetters.addAll(groups.letters);
+        groupStarts = groups.starts;
+        groupCounts = groups.counts;
+    }
+
+    /** 按字母在当前列表里定位（与分组同源：曲名）；字母不在时才退回选择页给的下标。 */
+    private int resolveLetterIndex(char letter, int fallback) {
+        if (letter != 0) {
+            java.util.List<String> names = new ArrayList<>(displayList.size());
+            for (Song song : displayList) {
+                names.add(song == null || song.getName() == null ? "" : song.getName());
+            }
+            int byLetter = com.qinghe.music163pro.util.LetterGroups.indexOfLetter(names, letter);
+            if (byLetter >= 0) {
+                return byLetter;
             }
         }
-        groupStarts = new int[groups.size()];
-        groupCounts = new int[groups.size()];
-        // 字母按字母表顺序展示（与本地音乐页一致），# 段固定最后
-        java.util.List<Character> keys = new ArrayList<>(groups.keySet());
-        java.util.Collections.sort(keys, (a, b) -> {
-            if (a == '#') return b == '#' ? 0 : 1;
-            if (b == '#') return -1;
-            return Character.compare(a, b);
-        });
-        int index = 0;
-        for (Character key : keys) {
-            groupLetters.add(key);
-            groupStarts[index] = groups.get(key)[0];
-            groupCounts[index] = groups.get(key)[1];
-            index++;
+        if (fallback < 0 || displayList.isEmpty()) {
+            return -1;
         }
+        return Math.min(fallback, displayList.size() - 1);
     }
 
     @Override
@@ -763,7 +788,9 @@ public class PlaylistDetailActivity extends BaseWatchActivity {
         if (requestCode != REQUEST_LETTER_PICKER || resultCode != RESULT_OK || data == null) {
             return;
         }
-        int target = data.getIntExtra(LetterPickerActivity.EXTRA_RESULT_INDEX, -1);
+        // 2026-12-15：以回传的「字母」为准，在**当前**列表里重新定位（返回时可能已有新批次合并进来）
+        int target = resolveLetterIndex(LetterPickerActivity.resultLetterOf(data),
+                LetterPickerActivity.resultIndexOf(data));
         if (target < 0) {
             return;
         }
@@ -800,21 +827,17 @@ public class PlaylistDetailActivity extends BaseWatchActivity {
             }
         }
         if (sortMode != 0) {
-            final java.text.Collator collator =
-                    java.text.Collator.getInstance(java.util.Locale.CHINA);
+            // 2026-12-15：改走 ScriptSort.TEXT_ORDER（与 buildLetterGroups 的分组同源）。
+            // 原先这里是独立的「GB2312 首字母 + Collator(zh)」口径，多音字 / 缺拼音的字
+            // 会和分组标签分到不同字母，导致字母跳转落到半截（用户报的「字母查找失效」）。
             java.util.Collections.sort(displayList, (l, r) -> {
-                String lk = sortKey(l);
-                String rk = sortKey(r);
-                char li = PinyinUtils.initialOfWord(lk);
-                char ri = PinyinUtils.initialOfWord(rk);
-                if (li != ri) {
-                    if (li == PinyinUtils.OTHER) return 1;
-                    if (ri == PinyinUtils.OTHER) return -1;
-                    return Character.compare(li, ri);
+                int byKey = ScriptSort.TEXT_ORDER.compare(sortKey(l), sortKey(r));
+                if (byKey != 0) {
+                    return byKey;
                 }
-                int byKey = collator.compare(lk, rk);
-                return byKey != 0 ? byKey
-                        : collator.compare(String.valueOf(l.getName()), String.valueOf(r.getName()));
+                return ScriptSort.TEXT_ORDER.compare(
+                        l == null || l.getName() == null ? "" : l.getName(),
+                        r == null || r.getName() == null ? "" : r.getName());
             });
         }
         if (adapter != null) {

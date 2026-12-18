@@ -91,6 +91,33 @@ titleLp.addRule(android.widget.RelativeLayout.ALIGN_PARENT_START);
         titleBar.addView(title);
         // G5：标题居左；避让由统一入口按返回按钮占位动态补齐（勿手写像素）
         WatchBackButton.alignTitleStart(this, title);
+
+        // 2026-12-12：随机播放（洗牌当前排行列表）—— 标题栏右侧图标
+        ImageView btnShuffle = com.qinghe.music163pro.util.ShufflePlay.button(this, () -> {
+            List<Song> list = new ArrayList<>();
+            for (MusicApiHelper.RecordItem item : items) {
+                list.add(item.song);
+            }
+            return list;
+        });
+        android.widget.RelativeLayout.LayoutParams shuffleLp =
+                new android.widget.RelativeLayout.LayoutParams(px(34), px(34));
+        shuffleLp.addRule(android.widget.RelativeLayout.ALIGN_PARENT_END);
+        shuffleLp.addRule(android.widget.RelativeLayout.CENTER_VERTICAL);
+        btnShuffle.setLayoutParams(shuffleLp);
+        titleBar.addView(btnShuffle);
+        titleLp.setMargins(0, 0, px(40), 0);
+        title.setLayoutParams(titleLp);
+        btnShuffle.setOnClickListener(v -> {
+            List<Song> list = new ArrayList<>();
+            for (MusicApiHelper.RecordItem item : items) {
+                list.add(item.song);
+            }
+            if (com.qinghe.music163pro.util.ShufflePlay.start(this, list)) {
+                startActivity(new Intent(this, MainActivity.class));
+                finish();
+            }
+        });
         root.addView(titleBar);
 
         // ---- 页内标签：本周 / 全部（等宽平分、纯文字、仅颜色区分选中） ----

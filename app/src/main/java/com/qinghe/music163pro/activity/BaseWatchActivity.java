@@ -204,20 +204,13 @@ public abstract class BaseWatchActivity extends AppCompatActivity {
      *
      * <p>不盖遮罩 —— 直接改列表项 alpha，卡片越贴近标题栏越透明，露出下面的晕染。
      * post 两次是为了覆盖 ViewPager2 里懒加载的 Fragment 列表（第一次可能还没建出来）。</p>
+     *
+     * <p><b>2026-12-12：已下线。</b>需求是「列表顶部渐隐改为默认关并隐藏开关」——
+     * 这里直接不再挂任何东西，也不再读 {@code ui_list_fade}：
+     * 老用户 prefs 里留着 true 也不会再生效。方法保留是为了调用点不用改。</p>
      */
     private void applyListFade() {
-        if (!shouldApplyListFade()) {
-            return;
-        }
-        if (!UiKit.isEffectEnabled(this, UiKit.PREF_LIST_FADE)) {
-            return;
-        }
-        final View content = findViewById(android.R.id.content);
-        if (!(content instanceof ViewGroup)) {
-            return;
-        }
-        content.post(() -> attachTopFadeToLists(content));
-        content.postDelayed(() -> attachTopFadeToLists(content), 600);
+        // 功能已下线（见上）。保留空实现，避免各页面的调用点全要删一遍。
     }
 
     private void attachTopFadeToLists(View root) {

@@ -232,22 +232,17 @@ public class LocalPlaylistDetailActivity extends BaseWatchActivity {
         if (sortMode == SORT_CUSTOM) {
             return;
         }
-        final Collator collator = Collator.getInstance(Locale.CHINA);
+        // 2026-12-15：改走 ScriptSort.TEXT_ORDER（与分组同源）。
+        // 原先这里是「GB2312 首字母 + Collator(zh) 整串」一套独立口径，和 ScriptSort.groupLabel
+        // 的分组不一致（多音字 / 缺拼音的字会分到不同字母），索引按「连续段」记的下标就不成立。
         java.util.Collections.sort(songs, (l, r) -> {
-            String lk = sortKey(l);
-            String rk = sortKey(r);
-            char li = PinyinUtils.initialOfWord(lk);
-            char ri = PinyinUtils.initialOfWord(rk);
-            if (li != ri) {
-                if (li == PinyinUtils.OTHER) return 1;
-                if (ri == PinyinUtils.OTHER) return -1;
-                return Character.compare(li, ri);
-            }
-            int byKey = collator.compare(lk, rk);
+            int byKey = ScriptSort.TEXT_ORDER.compare(sortKey(l), sortKey(r));
             if (byKey != 0) {
                 return byKey;
             }
-            return collator.compare(String.valueOf(l.getName()), String.valueOf(r.getName()));
+            return ScriptSort.TEXT_ORDER.compare(
+                    l == null || l.getName() == null ? "" : l.getName(),
+                    r == null || r.getName() == null ? "" : r.getName());
         });
     }
 
@@ -482,7 +477,8 @@ public class LocalPlaylistDetailActivity extends BaseWatchActivity {
                 "排序：按曲名",
                 "排序：按曲师",
                 "排序：按专辑",
-                "A-Z 跳转",
+                "按字母查找",
+                "随机播放",
         };
         // 统一菜单弹层：标题单行固定 + 列表独立滚动，长标题不再与列表重叠；当前排序项高亮
         com.qinghe.music163pro.util.WatchMenuDialog.show(this,
@@ -507,10 +503,22 @@ public class LocalPlaylistDetailActivity extends BaseWatchActivity {
                         case 5:
                             openLetterPicker();
                             break;
+                        case 6:
+                            playShuffled();
+                            break;
                         default:
                             break;
                     }
                 });
+    }
+
+    /** 随机播放本歌单（2026-12-12 统一口径：洗牌副本 + 切 RANDOM 模式）。 */
+    private void playShuffled() {
+        com.qinghe.music163pro.util.ShufflePlay.start(this, new ArrayList<>(songs));
+        // 播放队列换人了，列表里的「正在播放」高亮要跟着刷新
+        if (adapter != null) {
+            adapter.notifyDataSetChanged();
+        }
     }
 
     private void setSortMode(int mode) {
@@ -550,36 +558,34 @@ public class LocalPlaylistDetailActivity extends BaseWatchActivity {
 
     /** 按当前显示顺序建立「首字母 → 第一首下标」的分组（LinkedHashMap 保持字母出现顺序）。 */
     private void buildLetterGroups() {
+        java.util.List<String> names = new ArrayList<>(songs.size());
+        for (Song song : songs) {
+            names.add(song == null || song.getName() == null ? "" : song.getName());
+        }
+        com.qinghe.music163pro.util.LetterGroups groups =
+                com.qinghe.music163pro.util.LetterGroups.fromNames(names);
         groupLetters.clear();
-        java.util.LinkedHashMap<Character, int[]> groups = new java.util.LinkedHashMap<>();
-        for (int i = 0; i < songs.size(); i++) {
-            Song song = songs.get(i);
-            String label = ScriptSort.groupLabel(
-                    song == null || song.getName() == null ? "" : song.getName());
-            char letter = label == null || label.isEmpty() ? '#' : label.charAt(0);
-            int[] slot = groups.get(letter);
-            if (slot == null) {
-                groups.put(letter, new int[]{i, 1});
-            } else {
-                slot[1]++;
+        groupLetters.addAll(groups.letters);
+        groupStarts = groups.starts;
+        groupCounts = groups.counts;
+    }
+
+    /** 按字母在当前列表里定位（与分组同源：曲名）；字母不在时才退回选择页给的下标。 */
+    private int resolveLetterIndex(char letter, int fallback) {
+        if (letter != 0) {
+            java.util.List<String> names = new ArrayList<>(songs.size());
+            for (Song song : songs) {
+                names.add(song == null || song.getName() == null ? "" : song.getName());
+            }
+            int byLetter = com.qinghe.music163pro.util.LetterGroups.indexOfLetter(names, letter);
+            if (byLetter >= 0) {
+                return byLetter;
             }
         }
-        groupStarts = new int[groups.size()];
-        groupCounts = new int[groups.size()];
-        // 字母按字母表顺序展示（与本地音乐页一致），# 段固定最后
-        java.util.List<Character> keys = new ArrayList<>(groups.keySet());
-        java.util.Collections.sort(keys, (a, b) -> {
-            if (a == '#') return b == '#' ? 0 : 1;
-            if (b == '#') return -1;
-            return Character.compare(a, b);
-        });
-        int index = 0;
-        for (Character key : keys) {
-            groupLetters.add(key);
-            groupStarts[index] = groups.get(key)[0];
-            groupCounts[index] = groups.get(key)[1];
-            index++;
+        if (fallback < 0 || songs.isEmpty()) {
+            return -1;
         }
+        return Math.min(fallback, songs.size() - 1);
     }
 
     @Override
@@ -588,7 +594,9 @@ public class LocalPlaylistDetailActivity extends BaseWatchActivity {
         if (requestCode != REQUEST_LETTER_PICKER || resultCode != RESULT_OK || data == null) {
             return;
         }
-        int target = data.getIntExtra(LetterPickerActivity.EXTRA_RESULT_INDEX, -1);
+        // 2026-12-15：以回传的「字母」为准，在**当前**列表里重新定位（onResume 的 loadSongs 可能已重建过列表）
+        int target = resolveLetterIndex(LetterPickerActivity.resultLetterOf(data),
+                LetterPickerActivity.resultIndexOf(data));
         if (target < 0) {
             return;
         }

@@ -557,7 +557,7 @@ public final class UiKit {
 
     /** 设置项：页面主题色晕染开关（2026-12-07）。 */
     public static final String PREF_THEME_GLOW = "ui_theme_glow";
-    /** 设置项：列表顶部渐隐开关（2026-12-07）。 */
+    /** 设置项：列表顶部渐隐开关（2026-12-07）。2026-12-12 起功能下线，不再读取。 */
     public static final String PREF_LIST_FADE = "ui_list_fade";
 
     /** 读取上述两个界面效果的开关（默认关闭，由用户在设置里主动开启）。 */
@@ -600,13 +600,13 @@ public final class UiKit {
     }
 
     /**
-     * 列表顶部渐隐（2026-12-07 最终方案）。
+     * 列表上下渐隐（2026-12-07 顶部；2026-12-15 底部，复用歌词页 ScrollView 的观感）。
      *
      * <p>用 {@link com.qinghe.music163pro.widget.TopFadeMaskDrawable} 作为列表的 foreground，
-     * 通过 DST_OUT 把列表顶部的内容**真透明化**，露出底下带晕染的背景。
+     * 通过 DST_OUT 把列表边缘的内容**真透明化**，露出底下带晕染的背景。
      * 相比「盖一块颜色」的做法：没有色差、不会把卡片硬切断、颜色天然跟主题走。</p>
      *
-     * <p>只作用在列表自身范围，因此不会压到标题栏/返回按钮，滚动与标题栏收起时也自动跟随。</p>
+     * <p>上下分别按「还能不能往那个方向滚」显隐：静止在首屏顶部不擦、静止在末屏底部不擦。</p>
      */
     public static void attachListTopFade(android.app.Activity activity, View list) {
         if (activity == null || !(list instanceof ViewGroup)) {
@@ -622,13 +622,16 @@ public final class UiKit {
                 new com.qinghe.music163pro.widget.TopFadeMaskDrawable(dp(activity, 18));
         group.setForeground(mask);
 
-        // 静止在第一屏时完全不擦（内容不该无故变淡），只有能向上滚时才淡入
+        // 静止在第一屏时顶部完全不擦（内容不该无故变淡），只有能向上滚时才淡入；
+        // 底部同理：静止在最后一屏不擦，还能往下滚才淡出。
         final Runnable sync = () -> {
-            int target = group.canScrollVertically(-1) ? 255 : 0;
-            if (mask.getMaskAlpha() != target) {
-                mask.setAlpha(target);
-                group.invalidate();
+            int topTarget = group.canScrollVertically(-1) ? 255 : 0;
+            int bottomTarget = group.canScrollVertically(1) ? 255 : 0;
+            if (mask.getMaskAlpha() != topTarget) {
+                mask.setTopAlpha(topTarget);
             }
+            mask.setBottomAlpha(bottomTarget);
+            group.invalidate();
         };
         group.post(sync);
         group.setOnScrollChangeListener(

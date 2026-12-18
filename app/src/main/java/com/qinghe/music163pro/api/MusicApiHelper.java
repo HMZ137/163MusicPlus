@@ -278,8 +278,9 @@ public class MusicApiHelper {
          * @param lrcText     原文歌词
          * @param tlyricText  翻译歌词，可能为空
          * @param romalrcText 音译 / 罗马音歌词（日文歌的发音），可能为空
+         * @param yrcText     逐字歌词（yrc，每字带时间戳），网易只在部分歌曲上提供，可能为空
          */
-        void onResult(String lrcText, String tlyricText, String romalrcText);
+        void onResult(String lrcText, String tlyricText, String romalrcText, String yrcText);
         void onError(String message);
     }
 
@@ -1316,89 +1317,255 @@ public class MusicApiHelper {
     /** 听歌打卡的重试次数。慢网下单次偶发读超时，不重试就会丢一次记录。 */
     private static final int SCROBBLE_MAX_ATTEMPTS = 2;
 
+    /** clientlog 上报域名（桌面端 2026 起改走这里，旧的 weapi weblog 已不计入）。 */
+    private static final String CLIENTLOG_BASE = "https://clientlog.music.163.com";
+    /** clientlog 只认桌面端 UA，用移动端 UA 会被拒。 */
+    private static final String CLIENTLOG_UA =
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+            + "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+
     /**
-     * 听歌打卡（weapi {@code /api/feedback/weblog}）：让账号里的听歌记录、排行与手表同步。
+     * 听歌打卡：让账号里的「最近播放」「听歌排行」与手表同步。
      *
-     * <p>网易的「听歌打卡」实际走 {@code /api/feedback/weblog}，数据体是 logs 数组 +
-     * action/json（与 NeteaseCloudMusicApi 的 scrobble 一致）；早先用 {@code /api/scrobble}
-     * 会返回 404「接口未找到」。</p>
+     * <p><b>2026-12 的重要更正：</b>本方法原先走 weapi {@code /api/feedback/weblog}，
+     * 但网易已经不再统计该入口 —— 它照样返回 {@code {"code":200,"data":"success"}}，
+     * 可最近播放、听歌排行、听歌数一个都不动（社区多份实测：
+     * NeteaseCloudMusicApiEnhanced#167、YesPlayMusic#2485、hana-music-api#31）。
+     * 也就是说以前我们「打卡成功」的日志全是假的成功。</p>
      *
-     * <p><b>为什么会重试</b>：实测手表网络 RTT 可到 ~800ms，单次请求偶发读超时
-     * （{@code java.net.SocketException: Socket closed}），而打卡是「每曲一次」的，
-     * 失败就永久丢一条。这里失败后隔 1.2s 重试一次，尽量把记录补上。</p>
+     * <p>现在按桌面客户端的方式上报：POST 到 {@code clientlog.music.163.com} 的
+     * eapi 接口（AES-ECB + {@code -36cd479b6b5-} 摘要，见
+     * {@link NeteaseApiCrypto#eapi(String, String)}），<b>拆成两条日志</b>：
+     * {@code startplay} 负责让歌进「最近播放」，{@code play} 负责给「听歌排行」计数。
+     * Cookie 里还要带上桌面端的设备信息（os=osx / appver=3.1.10.5100 / osver=15.5 /
+     * channel=netease），否则服务端不认这条日志。</p>
+     *
+     * <p><b>sourceId</b>：官方客户端的 json 里是「播出来源」的歌单 id，取不到时传 0 即可
+     * （网页端从搜索结果直接播就是 0），不再像旧接口那样「非真实歌单 id 就静默丢弃」。</p>
+     *
+     * <p><b>time</b>：真实已播秒数（整数），是「听歌时长」统计的依据。</p>
      */
+    public static void scrobble(long songId, long sourceId, int playedSeconds, String cookie) {
+        scrobbleStart(songId, sourceId, cookie);
+        scrobblePlay(songId, sourceId, playedSeconds, cookie);
+    }
+
+    /** 只发 startplay：让歌进入「最近播放」（2026-12-16 从 {@link #scrobble} 拆出来）。 */
+    public static void scrobbleStart(long songId, long sourceId, String cookie) {
+        executor.execute(() -> {
+            if (cookie == null || !cookie.contains("MUSIC_U")) {
+                MusicLog.i(TAG, "听歌打卡 startplay 跳过：未登录 songId=" + songId);
+                return;
+            }
+            try {
+                JSONObject base = buildScrobbleBase(songId, sourceId);
+                boolean started = sendClientLog("startplay", base, cookie);
+                MusicLog.i(TAG, "听歌打卡 startplay: songId=" + songId + " sourceId="
+                        + (sourceId > 0 ? sourceId : 0) + " ok=" + started);
+            } catch (Exception e) {
+                MusicLog.w(TAG, "听歌打卡 startplay 参数构造失败: " + songId, e);
+            }
+        });
+    }
+
+    /**
+     * 只发 play（带实际播放时长，单位秒）：官方「听歌时长 / 听歌排行」按它累计。
+     *
+     * <p>2026-12-16：以前只在这一首刚满 30 秒时发一次、time 取那一刻的进度（约 30 秒），
+     * 听 16 分钟也只会上报几十秒。现在由 {@code MusicPlayerManager} 在暂停 / 切歌 / 播完时
+     * 按真实累计的播放时长上报。</p>
+     */
+    public static void scrobblePlay(long songId, long sourceId, int playedSeconds, String cookie) {
+        executor.execute(() -> {
+            if (cookie == null || !cookie.contains("MUSIC_U")) {
+                MusicLog.i(TAG, "听歌打卡 play 跳过：未登录 songId=" + songId);
+                return;
+            }
+            final int seconds = Math.max(1, playedSeconds);
+            try {
+                JSONObject base = buildScrobbleBase(songId, sourceId);
+                JSONObject playLog = new JSONObject(base.toString());
+                playLog.put("download", 0);
+                playLog.put("end", "playend");
+                playLog.put("sourceId", sourceId > 0 ? String.valueOf(sourceId) : "0");
+                playLog.put("time", seconds);
+                playLog.put("wifi", 0);
+                playLog.put("source", "list");
+                boolean played = sendClientLog("play", playLog, cookie);
+                MusicLog.i(TAG, "听歌打卡 play: songId=" + songId + " sourceId="
+                        + (sourceId > 0 ? sourceId : 0) + " time=" + seconds + " ok=" + played);
+            } catch (Exception e) {
+                MusicLog.w(TAG, "听歌打卡 play 参数构造失败: " + songId, e);
+            }
+        });
+    }
+
+    private static JSONObject buildScrobbleBase(long songId, long sourceId) throws Exception {
+        String src = sourceId > 0 ? String.valueOf(sourceId) : "0";
+        JSONObject base = new JSONObject();
+        base.put("id", String.valueOf(songId));
+        base.put("type", "song");
+        base.put("mainsite", "1");
+        base.put("mainsiteWeb", "1");
+        base.put("content", "id=" + src);
+        return base;
+    }
+
+    /** 兼容旧调用（不带时长）。 */
     public static void scrobble(long songId, long sourceId, String cookie) {
         scrobble(songId, sourceId, 0, cookie);
     }
 
     /**
-     * 听歌打卡（带真实播放时长）。
+     * 发一条 clientlog 日志（eapi 加密，单独一条一请求 —— 官方客户端也是一条一条发）。
      *
-     * <p><b>time 必须是真实播放秒数（整数）</b>：它是官方「听歌时长」统计的依据，
-     * 原先固定写 60 秒，账号里的时长会被严重低估。</p>
-     *
-     * <p><b>sourceId 必须是真实来源</b>（2026-12-08 实测）：只有「真实歌单 id」会计入
-     * 官方统计；传 songId / 0 / albumId 同样返回 {@code code:200 success}，
-     * 但本周排行与最近播放都不变化 —— 属于静默丢弃，调用方必须保证来源有效。</p>
-     *
-     * <p><b>t 参数</b>：网易按它做缓存去重，固定值会让重复播放被吞，故每次带随机数。</p>
+     * @param action   {@code startplay} 或 {@code play}
+     * @param json     该条日志的 json 内容
+     * @return 服务端是否回 {@code code:200}
      */
-    public static void scrobble(long songId, long sourceId, int playedSeconds, String cookie) {
-        executor.execute(() -> {
-            final String body;
+    private static boolean sendClientLog(String action, JSONObject json, String cookie) {
+        for (int attempt = 1; attempt <= SCROBBLE_MAX_ATTEMPTS; attempt++) {
             try {
-                JSONObject inner = new JSONObject();
-                inner.put("download", 0);
-                inner.put("end", "playend");
-                inner.put("id", songId);
-                // 必须是真实来源（歌单 id）；用 songId 兜底会被静默丢弃
-                inner.put("sourceId", sourceId);
-                inner.put("time", Math.max(1, playedSeconds));
-                inner.put("type", "song");
-                inner.put("wifi", 0);
-                inner.put("source", "list");
-
                 JSONObject log = new JSONObject();
-                log.put("action", "play");
-                log.put("json", inner);
-
+                log.put("action", action);
+                log.put("json", json);
                 JSONArray logs = new JSONArray();
                 logs.put(log);
 
                 JSONObject data = new JSONObject();
                 data.put("logs", logs.toString());
-                data.put("csrf_token", extractCsrfToken(cookie));
-                // 防缓存：网易按 t 去重，固定值会让重复播放被吞
-                data.put("t", 1000 + new java.util.Random().nextInt(9000));
-                body = data.toString();
-            } catch (Exception e) {
-                MusicLog.w(TAG, "听歌打卡参数构造失败: " + songId, e);
-                return;
-            }
+                data.put("e_r", false);
+                data.put("header", buildClientLogHeader(cookie));
 
-            for (int attempt = 1; attempt <= SCROBBLE_MAX_ATTEMPTS; attempt++) {
+                String params = NeteaseApiCrypto.eapi("/api/feedback/weblog", data.toString());
+                String body = "params=" + URLEncoder.encode(params, "UTF-8");
+
+                String urlStr = CLIENTLOG_BASE + "/eapi/feedback/weblog";
+                URL url = new URL(urlStr);
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("POST");
+                conn.setRequestProperty("User-Agent", CLIENTLOG_UA);
+                conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
+                conn.setRequestProperty("Cookie", clientLogCookieHeader(cookie));
+                conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
+                conn.setReadTimeout(READ_TIMEOUT_MS);
+                conn.setDoOutput(true);
                 try {
-                    String response = weapiPost("/api/feedback/weblog", body, cookie);
-                    android.util.Log.i("Scrobble",
-                            "服务端响应(第" + attempt + "次): " + response);
-                    if (response != null && response.contains("\"code\":200")) {
-                        return;
+                    OutputStream os = conn.getOutputStream();
+                    os.write(body.getBytes("UTF-8"));
+                    os.close();
+
+                    int httpCode = conn.getResponseCode();
+                    InputStream stream = (httpCode >= 200 && httpCode < 400)
+                            ? conn.getInputStream() : conn.getErrorStream();
+                    JSONObject resp = parseEapiResponse(stream);
+                    MusicLog.i(TAG, "[REQ] POST(clientlog) " + action + " -> " + httpCode
+                            + " " + (resp != null ? resp.toString() : "(无法解析)"));
+                    if (resp != null && resp.optInt("code", -1) == 200) {
+                        return true;
                     }
-                } catch (Exception e) {
-                    MusicLog.w(TAG, "听歌打卡失败(第" + attempt + "/" + SCROBBLE_MAX_ATTEMPTS
-                            + "次): " + songId, e);
+                } finally {
+                    conn.disconnect();
                 }
-                if (attempt < SCROBBLE_MAX_ATTEMPTS) {
-                    try {
-                        Thread.sleep(1200);
-                    } catch (InterruptedException ie) {
-                        Thread.currentThread().interrupt();
-                        return;
-                    }
+            } catch (Exception e) {
+                MusicLog.w(TAG, "听歌打卡失败(" + action + " 第" + attempt + "/"
+                        + SCROBBLE_MAX_ATTEMPTS + "次)", e);
+            }
+            if (attempt < SCROBBLE_MAX_ATTEMPTS) {
+                try {
+                    Thread.sleep(800);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    return false;
                 }
             }
-            MusicLog.w(TAG, "听歌打卡最终失败: " + songId);
-        });
+        }
+        return false;
+    }
+
+    /**
+     * clientlog 的 payload {@code header}：桌面端设备信息 + 会话，服务端按它认人。
+     * 与 Cookie 头同源（官方客户端两处都发同样的字段）。
+     */
+    private static JSONObject buildClientLogHeader(String cookie) throws Exception {
+        long now = System.currentTimeMillis();
+        JSONObject header = new JSONObject();
+        header.put("osver", "15.5");
+        header.put("deviceId", getDeviceId());
+        header.put("os", "osx");
+        header.put("appver", "3.1.10.5100");
+        header.put("versioncode", "140");
+        header.put("mobilename", "");
+        header.put("buildver", String.valueOf(now).substring(0, 10));
+        header.put("resolution", "1920x1080");
+        header.put("__csrf", extractCsrfToken(cookie));
+        header.put("channel", "netease");
+        header.put("requestId", now + "_"
+                + String.format(java.util.Locale.US, "%04d", new java.util.Random().nextInt(1000)));
+        String musicU = extractCookieValue(cookie, "MUSIC_U");
+        if (!musicU.isEmpty()) {
+            header.put("MUSIC_U", musicU);
+        }
+        return header;
+    }
+
+    /** 把 {@link #buildClientLogHeader} 的字段拼成 Cookie 头（值按 URL 编码）。 */
+    private static String clientLogCookieHeader(String cookie) throws Exception {
+        JSONObject header = buildClientLogHeader(cookie);
+        StringBuilder sb = new StringBuilder();
+        java.util.Iterator<String> keys = header.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            if (sb.length() > 0) {
+                sb.append("; ");
+            }
+            sb.append(URLEncoder.encode(key, "UTF-8")).append('=')
+                    .append(URLEncoder.encode(header.optString(key, ""), "UTF-8"));
+        }
+        return sb.toString();
+    }
+
+    /** 读 clientlog 响应：先当明文 JSON，失败再按 eapi（AES-ECB）解密。 */
+    private static JSONObject parseEapiResponse(InputStream stream) {
+        if (stream == null) {
+            return null;
+        }
+        try {
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = stream.read(buf)) > 0) {
+                bos.write(buf, 0, n);
+            }
+            stream.close();
+            byte[] raw = bos.toByteArray();
+            if (raw.length == 0) {
+                return null;
+            }
+            try {
+                return new JSONObject(new String(raw, "UTF-8"));
+            } catch (Exception ignored) {
+                // 落到下面的解密分支
+            }
+            String decrypted = NeteaseApiCrypto.eapiDecrypt(raw);
+            return decrypted != null ? new JSONObject(decrypted) : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** 从 cookie 串里取某个字段的值（取不到返回空串）。 */
+    private static String extractCookieValue(String cookie, String name) {
+        if (cookie == null || cookie.isEmpty()) {
+            return "";
+        }
+        for (String part : cookie.split(";")) {
+            String trimmed = part.trim();
+            if (trimmed.startsWith(name + "=")) {
+                return trimmed.substring(name.length() + 1);
+            }
+        }
+        return "";
     }
 
     /** 听歌排行里的一条：歌曲 + 播放次数。 */
@@ -2325,9 +2492,39 @@ public class MusicApiHelper {
     // ==================== User Account ====================
 
     /**
+     * 账号信息（{@code /api/w/nuser/account/get}）的短期缓存。
+     *
+     * <p>2026-12-12：一份日志里 4 分钟出现 26 次这个请求 —— 评论页、楼层页、个人页、
+     * 排行榜页进来就查一次，{@link #extractUidFromCookie} 内部又在每次取 URL / 评论前
+     * 各查一次。内容在几十秒内不会变，却每次都要一个完整的网络往返。</p>
+     *
+     * <p>缓存的是**原始响应字符串**：JSON 由调用方各自解析，避免共享同一个可变
+     * {@code JSONObject}（有回调会往里塞字段）。cookie 变了自动失效，不用手动清。</p>
+     */
+    private static final long ACCOUNT_CACHE_TTL_MS = 60_000L;
+    private static volatile String accountCacheCookie;
+    private static volatile String accountCacheResponse;
+    private static volatile long accountCacheAt;
+
+    /** 从 cookie 里抠出来的 uid 缓存（同上，长一点：uid 绑定账号，不会变）。 */
+    private static volatile String uidCacheCookie;
+    private static volatile long uidCache = -1L;
+
+    /**
      * Get user account info including profile and VIP details.
      */
     public static void getUserAccount(String cookie, AccountCallback callback) {
+        String cached = accountCacheResponse;
+        if (cached != null && cookie != null && cookie.equals(accountCacheCookie)
+                && System.currentTimeMillis() - accountCacheAt < ACCOUNT_CACHE_TTL_MS) {
+            try {
+                JSONObject json = new JSONObject(cached);
+                mainHandler.post(() -> callback.onResult(json));
+                return;
+            } catch (Exception ignored) {
+                // 缓存解析失败就当没缓存，走网络
+            }
+        }
         executor.execute(() -> {
             try {
                 MusicLog.op(TAG, "获取用户账号信息", null);
@@ -2336,6 +2533,11 @@ public class MusicApiHelper {
                 data.put("csrf_token", csrfToken);
 
                 String response = weapiPost("/api/w/nuser/account/get", data.toString(), cookie);
+                if (response != null && !response.isEmpty()) {
+                    accountCacheCookie = cookie;
+                    accountCacheResponse = response;
+                    accountCacheAt = System.currentTimeMillis();
+                }
                 JSONObject json = new JSONObject(response);
                 mainHandler.post(() -> callback.onResult(json));
             } catch (Exception e) {
@@ -3298,9 +3500,16 @@ public class MusicApiHelper {
     /**
      * Extract user ID from cookie string (MUSIC_U contains user session).
      * Uses /api/w/nuser/account/get to get the user's account info.
+     *
+     * <p>2026-12-12：结果按 cookie 缓存 —— 这个方法在「取播放 URL」「取评论」「取收藏」
+     * 等路径上都会被调一次，以前等于每个操作都先多花一个网络往返。</p>
      */
     private static long extractUidFromCookie(String cookie) {
         if (cookie == null || cookie.isEmpty()) return -1;
+        long cached = uidCache;
+        if (cached > 0 && cookie.equals(uidCacheCookie)) {
+            return cached;
+        }
         try {
             JSONObject data = new JSONObject();
             String csrfToken = extractCsrfToken(cookie);
@@ -3310,7 +3519,12 @@ public class MusicApiHelper {
             JSONObject json = new JSONObject(response);
             JSONObject account = json.optJSONObject("account");
             if (account != null) {
-                return account.optLong("id", -1);
+                long id = account.optLong("id", -1);
+                if (id > 0) {
+                    uidCacheCookie = cookie;
+                    uidCache = id;
+                }
+                return id;
             }
         } catch (Exception e) {
             MusicLog.w(TAG, "提取UID失败", e);
@@ -3930,11 +4144,16 @@ public class MusicApiHelper {
 
     /**
      * Fetch lyrics with translation for a song by its ID.
-     * Returns original LRC, translated LRC (tlyric) and romanized LRC (romalrc).
+     * Returns original LRC, translated LRC (tlyric), romanized LRC (romalrc) and
+     * word-by-word lyrics (yrc).
      *
      * <p>音译歌词（romalrc，日文歌的发音）走同一个 /api/song/lyric/v1 接口。
      * {@link #buildLyricRequestData} 里的 {@code rv=0} 不需要改 —— 既有的 {@code tv=0}
      * 一样能拿到 tlyric，说明这些标志位 0 表示「按默认返回」而不是禁用。</p>
+     *
+     * <p><b>逐字歌词 yrc（2026-12-13）：</b>同一个接口的 {@code yrc} 字段就是逐字歌词，
+     * 老代码只读了 lrc/tlyric/romalrc，把它整个丢掉了。yrc 并非每首歌都有
+     * （用户上传的普通 LRC 就没有），拿不到时由调用方降级成「按单元均分」。</p>
      */
     public static void getLyricsWithTranslation(long songId, String cookie, LyricsFullCallback callback) {
         executor.execute(() -> {
@@ -3957,10 +4176,22 @@ public class MusicApiHelper {
                 if (romalrcObj != null) {
                     romalrc = romalrcObj.optString("lyric", "");
                 }
+                String yrc = "";
+                JSONObject yrcObj = json.optJSONObject("yrc");
+                if (yrcObj != null) {
+                    yrc = yrcObj.optString("lyric", "");
+                }
+                // 有的客户端版本把逐字歌词放在 ytlrc 同级的 yrc.lyric，字段名一致；
+                // 这里只取原文的 yrc —— 逐字的翻译（ytlyric）暂不展示，翻译仍用整行 tlyric。
+                MusicLog.i(TAG, "歌词返回 song=" + songId
+                        + " lrc=" + lrc.length() + " tlyric=" + tlyric.length()
+                        + " romalrc=" + romalrc.length() + " yrc=" + yrc.length());
                 final String finalLrc = lrc;
                 final String finalTlyric = tlyric;
                 final String finalRomalrc = romalrc;
-                mainHandler.post(() -> callback.onResult(finalLrc, finalTlyric, finalRomalrc));
+                final String finalYrc = yrc;
+                mainHandler.post(() -> callback.onResult(
+                        finalLrc, finalTlyric, finalRomalrc, finalYrc));
             } catch (Exception e) {
                 MusicLog.w(TAG, "获取歌词(含翻译)失败: " + songId, e);
                 mainHandler.post(() -> callback.onError(e.getMessage() != null ? e.getMessage() : "未知错误"));
@@ -4019,7 +4250,7 @@ public class MusicApiHelper {
      * @param cookie The user cookie string (can be null)
      * @return The response body as string
      */
-    private static String weapiPost(String apiPath, String jsonData, String cookie) throws Exception {
+    static String weapiPost(String apiPath, String jsonData, String cookie) throws Exception {
         String[] encrypted = NeteaseApiCrypto.weapi(jsonData);
 
         String postBody = "params=" + URLEncoder.encode(encrypted[0], "UTF-8")
@@ -4377,7 +4608,7 @@ public class MusicApiHelper {
     /**
      * Extract __csrf token from cookie string
      */
-    private static String extractCsrfToken(String cookie) {
+    static String extractCsrfToken(String cookie) {
         if (cookie == null || cookie.isEmpty()) return "";
         String[] parts = cookie.split(";");
         for (String part : parts) {

@@ -30,6 +30,8 @@ public final class MoreMenuPreferences {
     public static final String KEY_PERSONAL_FM = "more_show_personal_fm";
     public static final String KEY_LOGIN = "more_show_login";
     public static final String KEY_BILIBILI = "more_show_bilibili";
+    /** 2026-12-18：消息中心（私信 + 通知）。 */
+    public static final String KEY_MESSAGES = "more_show_messages";
     /** 2026-11-28：打开链接页入口，默认隐藏（高级功能，需在「编辑更多页面」里开启）。 */
     public static final String KEY_OPEN_LINK = "more_show_open_link";
 
@@ -74,6 +76,7 @@ public final class MoreMenuPreferences {
             KEY_PERSONAL_FM,
             KEY_LOGIN,
             KEY_BILIBILI,
+            KEY_MESSAGES,
             KEY_OPEN_LINK
     ));
 

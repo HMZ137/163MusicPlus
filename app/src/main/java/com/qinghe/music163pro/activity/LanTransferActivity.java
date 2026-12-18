@@ -1,25 +1,30 @@
 package com.qinghe.music163pro.activity;
 
-import com.qinghe.music163pro.util.UiKit;
 import android.Manifest;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.TypedValue;
 import android.view.Gravity;
-import android.view.View;
 import android.widget.LinearLayout;
+import android.widget.RelativeLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
 import androidx.core.content.ContextCompat;
 
+import com.google.android.material.button.MaterialButton;
 import com.qinghe.music163pro.R;
 import com.qinghe.music163pro.service.LanTransferService;
 import com.qinghe.music163pro.util.LanTransferServer;
 import com.qinghe.music163pro.util.LocalLibraryCache;
+import com.qinghe.music163pro.util.M3Ui;
+import com.qinghe.music163pro.util.ThemeManager;
+import com.qinghe.music163pro.util.UiKit;
 import com.qinghe.music163pro.util.WatchBackButton;
 
 import java.lang.ref.WeakReference;
@@ -30,166 +35,151 @@ import java.lang.ref.WeakReference;
  *
  * <p>服务跑在 {@link LanTransferService}（前台服务）里，关掉本页不会立刻中断传输；
  * 但**用完记得回来点停止** —— 一直监听端口没必要，也不安全。</p>
+ *
+ * <p><b>2026-12-12 M3E 重做</b>：原来是「居中标题 + 一张地址卡 + 四步说明 + 一个按钮 +
+ * 两条设置风动作行」的混排 —— 地址卡是圆角卡、动作行又是另一套 48dp 行，两套底色并存。
+ * 现在统一成 M3E 三段式：{@link M3Ui#sectionLabel} 分组标题 + {@link M3Ui#card} 分组卡，
+ * 卡内只用「键值行 / 正文 / 可点行」三种构件，与「音乐信息」「编辑更多页面」同一套语言。</p>
  */
 public class LanTransferActivity extends BaseWatchActivity {
 
     private static final int REQ_STORAGE = 5201;
 
-    private TextView tvStatus;
+    /** 运行中的状态点颜色（与「设置」页同款成功色）。 */
+    private static final int COLOR_ONLINE = 0xFF7EE2A8;
+
+    /**
+     * 状态值：运行中 / 已停止。
+     *
+     * <p>放整页最上，因为「现在到底有没有开端口」是这页唯一需要一眼确认的事 ——
+     * 改版前它是一行灰字，颜色和「本次已接收 N 个文件」一样，扫一眼分不出来。</p>
+     */
+    private TextView tvState;
+    /** 浏览器要打开的地址（点按复制）。 */
     private TextView tvUrl;
+    private TextView tvUrlHint;
+    /** 本次已接收文件数 / 最近一个文件名。 */
     private TextView tvCount;
-    private TextView btnToggle;
+    private TextView tvLast;
+    private MaterialButton btnToggle;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private boolean refreshing;
 
-    // 2026-12-07 M3E：颜色跟随主题
-    private int onSurface;
     private int onSurfaceVariant;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        onSurface = com.qinghe.music163pro.util.ThemeManager.onSurface(this);
-        onSurfaceVariant = com.qinghe.music163pro.util.ThemeManager.onSurfaceVariant(this);
+        onSurfaceVariant = ThemeManager.onSurfaceVariant(this);
         LocalLibraryCache.init(this);
 
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(com.qinghe.music163pro.util.UiKit.COLOR_BG_SURFACE);
+        scroll.setBackgroundColor(UiKit.COLOR_BG_SURFACE);
         scroll.setFillViewport(true);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(px(10), px(8), px(10), px(14));
+        root.setPadding(M3Ui.px(this, 12), 0, M3Ui.px(this, 12), M3Ui.px(this, 24));
         scroll.addView(root);
         setContentView(scroll);
 
-        // 标题栏：预留左上角浮动返回按钮的占位（与其它页面一致）
-        android.widget.RelativeLayout titleBar = new android.widget.RelativeLayout(this);
+        // 标题栏：预留浮动返回按钮的占位，标题由 G5 统一居左
+        RelativeLayout titleBar = new RelativeLayout(this);
         titleBar.setLayoutParams(new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         WatchBackButton.applyTitleBarInset(this, titleBar);
 
         TextView title = new TextView(this);
         title.setText("局域网传歌");
-        title.setTextColor(onSurface);
-        title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,
+        title.setTextColor(ThemeManager.onSurface(this));
+        title.setTextSize(TypedValue.COMPLEX_UNIT_PX,
                 getResources().getDimensionPixelSize(R.dimen.watch_title_text_size));
+        title.setTypeface(null, Typeface.BOLD);
         title.setGravity(Gravity.CENTER);
-        title.setTypeface(null, android.graphics.Typeface.BOLD);
-        android.widget.RelativeLayout.LayoutParams titleParams =
-                new android.widget.RelativeLayout.LayoutParams(
-                        android.widget.RelativeLayout.LayoutParams.MATCH_PARENT,
-                        android.widget.RelativeLayout.LayoutParams.WRAP_CONTENT);
-titleParams.addRule(android.widget.RelativeLayout.ALIGN_PARENT_START);
-        titleParams.addRule(android.widget.RelativeLayout.CENTER_VERTICAL);
-        title.setLayoutParams(titleParams);
+        title.setLayoutParams(new RelativeLayout.LayoutParams(
+                RelativeLayout.LayoutParams.MATCH_PARENT,
+                RelativeLayout.LayoutParams.WRAP_CONTENT));
         titleBar.addView(title);
-        // G5：标题居左；避让由统一入口按返回按钮占位动态补齐（勿手写像素）
-        WatchBackButton.alignTitleStart(this, title);
         root.addView(titleBar);
+        WatchBackButton.alignTitleStart(this, title);
 
-        tvStatus = bodyText(com.qinghe.music163pro.util.UiKit.COLOR_TEXT_MUTED, 13);
-        root.addView(tvStatus);
+        // ── 组 1：服务（状态 + 地址 + 主按钮） ──
+        LinearLayout serviceCard = M3Ui.section(root, "服务");
+        tvState = M3Ui.keyValueEditable(serviceCard, "状态", "已停止");
 
-        // ── 地址卡片：大号地址 + 点击复制（信息分区，借鉴 ZeroMusic 的 Server 页） ──
-        LinearLayout addrCard = new LinearLayout(this);
-        addrCard.setOrientation(LinearLayout.VERTICAL);
-        addrCard.setGravity(Gravity.CENTER);
-        addrCard.setPadding(px(12), px(12), px(12), px(12));
-        addrCard.setBackground(UiKit.card(this));
-        LinearLayout.LayoutParams addrLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        addrLp.setMargins(0, px(8), 0, px(8));
-        addrCard.setLayoutParams(addrLp);
-
-        TextView addrLabel = bodyText(onSurfaceVariant, 11);
-        addrLabel.setText("电脑 / 手机浏览器打开");
-        addrCard.addView(addrLabel);
-
-        tvUrl = bodyText(com.qinghe.music163pro.util.UiKit.COLOR_ACCENT, 19);
-        tvUrl.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        tvUrl = new TextView(this);
+        tvUrl.setText("—");
+        tvUrl.setTextColor(ThemeManager.accentColor(this));
+        tvUrl.setTextSize(TypedValue.COMPLEX_UNIT_PX, M3Ui.px(this, 19));
+        tvUrl.setTypeface(Typeface.DEFAULT_BOLD);
+        tvUrl.setGravity(Gravity.CENTER);
         tvUrl.setTextIsSelectable(true);
-        tvUrl.setPadding(px(4), px(6), px(4), px(6));
-        addrCard.addView(tvUrl);
+        tvUrl.setPadding(0, M3Ui.px(this, 10), 0, M3Ui.px(this, 2));
+        serviceCard.addView(tvUrl);
 
-        TextView addrTip = bodyText(onSurfaceVariant, 11);
-        addrTip.setText("点击地址复制到剪贴板");
-        addrCard.addView(addrTip);
-        addrCard.setOnClickListener(v -> copyUrl());
-        root.addView(addrCard);
+        tvUrlHint = new TextView(this);
+        tvUrlHint.setText("开始后这里显示地址");
+        tvUrlHint.setTextColor(onSurfaceVariant);
+        tvUrlHint.setTextSize(TypedValue.COMPLEX_UNIT_PX, M3Ui.px(this, 12));
+        tvUrlHint.setGravity(Gravity.CENTER);
+        tvUrlHint.setPadding(0, 0, 0, M3Ui.px(this, 4));
+        serviceCard.addView(tvUrlHint);
 
-        tvCount = bodyText(onSurfaceVariant, 12);
-        root.addView(tvCount);
+        // 整张卡可点：地址行太窄，手指按不准
+        serviceCard.setClickable(true);
+        serviceCard.setFocusable(true);
+        serviceCard.setOnClickListener(v -> copyUrl());
+        tvUrl.setOnClickListener(v -> copyUrl());
 
-        // ── 三步指引 ──
-        TextView steps = bodyText(onSurfaceVariant, 11);
-        steps.setGravity(Gravity.START);
-        steps.setText("① 手表与电脑连同一个 Wi-Fi\n"
-                + "② 电脑浏览器打开上方地址\n"
-                + "③ 选文件上传：音乐→ Music，其它→ TransFiles\n"
-                + "④ 用完回这里点「停止」");
-        root.addView(steps);
-
-        root.addView(makeSpacer(px(8)));
-
-        // 2026-11-28 M3E：主按钮改用 MaterialButton（胶囊 + 主色 + 涟漪），不再手搓 GradientDrawable
         btnToggle = UiKit.m3Button(this, "开始", true);
-        btnToggle.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14);
+        btnToggle.setTextSize(TypedValue.COMPLEX_UNIT_PX, M3Ui.px(this, 16));
         btnToggle.setOnClickListener(v -> toggle());
         LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        btnLp.setMargins(0, px(6), 0, px(6));
-        btnToggle.setLayoutParams(btnLp);
-        root.addView(btnToggle);
+        btnLp.bottomMargin = M3Ui.px(this, 4);
+        root.addView(btnToggle, btnLp);
 
-        // 2026-11-28：传完的文件（尤其 APK）在手表上没法打开，给一个极简浏览器入口
-        TextView btnBrowse = new TextView(this);
-        // 2026-11-28：按钮风格统一走「设置页那种行」：左标题 + 灰色小字说明 + 右侧箭头
-        addActionRow(root, "浏览 TransFiles", "传过来的文件都在这里",
-                () -> startActivity(new android.content.Intent(this, TransFileBrowserActivity.class)));
-        addActionRow(root, "发送文件到其它设备", "扫描同一 Wi-Fi 的手表，用系统选择器挑文件",
-                () -> startActivity(new android.content.Intent(this, LanSendActivity.class)));
+        // ── 组 2：本次接收 ──
+        LinearLayout receiveCard = M3Ui.section(root, "本次接收");
+        tvCount = M3Ui.keyValueEditable(receiveCard, "已接收", "0 个文件");
+        tvLast = M3Ui.body(receiveCard, "还没有收到文件，传一个试试");
 
-        root.addView(bodyText(onSurfaceVariant, 10), new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        ((TextView) root.getChildAt(root.getChildCount() - 1))
-                .setGravity(Gravity.CENTER);
-        ((TextView) root.getChildAt(root.getChildCount() - 1))
-                .setText("音乐保存于 /sdcard/Music，其它文件在 /sdcard/TransFiles");
+        // ── 组 3：怎么用 ──
+        LinearLayout helpCard = M3Ui.section(root, "怎么用");
+        M3Ui.body(helpCard,
+                "① 手表和电脑连同一个 Wi-Fi\n"
+                        + "② 浏览器打开上面的地址\n"
+                        + "③ 选文件上传：音乐进 Music，其它进 TransFiles\n"
+                        + "④ 传完回来点「停止」关端口");
+        M3Ui.body(helpCard,
+                "音乐存到 /sdcard/Music，其它文件在 /sdcard/TransFiles。"
+                        + "全程只走局域网，不消耗移动数据。");
+
+        // ── 组 4：相关页面 ──
+        LinearLayout moreCard = M3Ui.section(root, "相关");
+        M3Ui.actionRow(moreCard, "浏览 TransFiles", "传过来的文件都在这里", () ->
+                startActivity(new Intent(this, TransFileBrowserActivity.class)));
+        M3Ui.actionRow(moreCard, "发送文件到其它设备", "扫描同一 Wi-Fi 的手表，用系统选择器挑文件", () ->
+                startActivity(new Intent(this, LanSendActivity.class)));
+
+        refresh();
     }
 
     /** 点地址卡片：复制到剪贴板，省去手动抄 IP。 */
     private void copyUrl() {
         String url = tvUrl.getText() != null ? tvUrl.getText().toString() : "";
         if (!url.startsWith("http")) {
-            android.widget.Toast.makeText(this, "服务未启动，暂无地址可复制",
-                    android.widget.Toast.LENGTH_SHORT).show();
+            UiKit.toast(this, "服务未启动，暂无地址可复制");
             return;
         }
         android.content.ClipboardManager cm =
                 (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
         if (cm != null) {
             cm.setPrimaryClip(android.content.ClipData.newPlainText("url", url));
-            android.widget.Toast.makeText(this, "地址已复制",
-                    android.widget.Toast.LENGTH_SHORT).show();
+            UiKit.toast(this, "地址已复制");
         }
-    }
-
-    private TextView bodyText(int color, int sizeSp) {
-        TextView tv = new TextView(this);
-        tv.setTextColor(color);
-        tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, px(sizeSp));
-        tv.setGravity(Gravity.CENTER);
-        tv.setPadding(px(4), px(4), px(4), px(4));
-        return tv;
-    }
-
-    private View makeSpacer(int height) {
-        View v = new View(this);
-        v.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, height));
-        return v;
     }
 
     @Override
@@ -244,9 +234,9 @@ titleParams.addRule(android.widget.RelativeLayout.ALIGN_PARENT_START);
     private void startServer() {
         // 需求方 2026-11-15：只在 WiFi 下开端口，禁止走移动数据
         if (!com.qinghe.music163pro.util.LanNetwork.isWifiConnected(this)) {
-            com.qinghe.music163pro.util.UiKit.toast(this,
-                    "请连接 WiFi 后再开启局域网传歌（不使用移动数据）");
-            tvStatus.setText("未连接 WiFi，已禁止开启端口");
+            UiKit.toast(this, "请连接 WiFi 后再开启局域网传歌（不使用移动数据）");
+            tvState.setText("未连 WiFi");
+            tvState.setTextColor(onSurfaceVariant);
             return;
         }
         Intent intent = new Intent(this, LanTransferService.class);
@@ -268,7 +258,8 @@ titleParams.addRule(android.widget.RelativeLayout.ALIGN_PARENT_START);
                 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
             startServer();
         } else if (requestCode == REQ_STORAGE) {
-            tvStatus.setText("需要存储权限才能保存上传的音乐");
+            tvState.setText("需要存储权限");
+            tvState.setTextColor(onSurfaceVariant);
         }
     }
 
@@ -277,79 +268,29 @@ titleParams.addRule(android.widget.RelativeLayout.ALIGN_PARENT_START);
                 Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
     }
 
-    /**
-     * 设置页风格的动作行：整行卡片 + 左标题 + 右小字 + 箭头。
-     * 局域网传歌页的两个二级入口用它，和「设置」保持同一套观感。
-     */
-    private void addActionRow(LinearLayout root, String title, String sub, Runnable action) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setMinimumHeight(px(48));
-        // bg_card_tile 是 InsetDrawable：必须先设背景再补 padding（否则 padding 被
-        // drawable 的 inset 6dp/3dp 覆盖）
-        row.setBackgroundResource(R.drawable.bg_card_tile);
-        row.setPadding(px(16), px(9), px(16), px(9));
-        row.setClickable(true);
-        row.setFocusable(true);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = px(6);
-        row.setLayoutParams(lp);
-
-        LinearLayout textCol = new LinearLayout(this);
-        textCol.setOrientation(LinearLayout.VERTICAL);
-        textCol.setLayoutParams(new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-        TextView t = new TextView(this);
-        t.setText(title);
-        t.setTextColor(com.qinghe.music163pro.util.ThemeManager.onSurface(this));
-        t.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14);
-        t.setSingleLine(true);
-        textCol.addView(t);
-
-        TextView subView = new TextView(this);
-        subView.setText(sub);
-        subView.setTextColor(com.qinghe.music163pro.util.ThemeManager.onSurfaceVariant(this));
-        subView.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 10);
-        subView.setSingleLine(true);
-        subView.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        subView.setPadding(0, px(2), 0, 0);
-        textCol.addView(subView);
-        row.addView(textCol);
-
-        TextView arrow = new TextView(this);
-        arrow.setText("›");
-        arrow.setTextColor(onSurfaceVariant);
-        arrow.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14);
-        arrow.setPadding(px(6), 0, 0, 0);
-        row.addView(arrow);
-
-        row.setOnClickListener(v -> action.run());
-        root.addView(row);
-    }
-
     private void refresh() {
         LanTransferServer server = LanTransferService.getServer();
         boolean on = server != null && server.isRunning();
         if (on) {
+            tvState.setText("运行中");
+            tvState.setTextColor(COLOR_ONLINE);
             String ip = LanTransferServer.getLanAddress(this);
-            tvStatus.setText("● 服务运行中");
-            tvStatus.setTextColor(0xFF7EE2A8);
-            tvUrl.setText(ip != null
-                    ? "http://" + ip + ":" + server.getPort()
-                    : "未获取到局域网 IP（请确认已连 WiFi）");
+            boolean hasIp = ip != null && !ip.isEmpty();
+            tvUrl.setText(hasIp ? "http://" + ip + ":" + server.getPort() : "未获取到局域网 IP");
+            tvUrlHint.setText(hasIp ? "在电脑浏览器打开上面这个地址" : "请确认手表已连上 Wi-Fi");
             int count = server.getUploadedCount();
-            tvCount.setText(count > 0
-                    ? "本次已接收 " + count + " 个文件 · 最近：" + server.getLastFileName()
-                    : "尚未接收到文件，传一个试试");
+            tvCount.setText(count + " 个文件");
+            tvLast.setText(count > 0
+                    ? "最近：" + server.getLastFileName()
+                    : "还没有收到文件，传一个试试");
             btnToggle.setText("停止");
         } else {
-            tvStatus.setText("○ 服务已停止");
-            tvStatus.setTextColor(onSurfaceVariant);
+            tvState.setText("已停止");
+            tvState.setTextColor(onSurfaceVariant);
             tvUrl.setText("—");
-            tvCount.setText("点击下面的按钮开始");
+            tvUrlHint.setText("点下面的「开始」启动临时 HTTP 服务");
+            tvCount.setText("0 个文件");
+            tvLast.setText("服务没开，浏览器打不开手表上的地址");
             btnToggle.setText("开始");
         }
     }
@@ -363,13 +304,12 @@ titleParams.addRule(android.widget.RelativeLayout.ALIGN_PARENT_START);
     protected void onStart() {
         super.onStart();
         // 只在本页可见时接 APK 回调；离开页面就取消，避免持有已销毁的 Activity
-        com.qinghe.music163pro.util.LanTransferServer.setApkReceivedListener(
-                apk -> promptPendingApk());
+        LanTransferServer.setApkReceivedListener(apk -> promptPendingApk());
     }
 
     @Override
     protected void onStop() {
-        com.qinghe.music163pro.util.LanTransferServer.setApkReceivedListener(null);
+        LanTransferServer.setApkReceivedListener(null);
         super.onStop();
     }
 
@@ -382,12 +322,12 @@ titleParams.addRule(android.widget.RelativeLayout.ALIGN_PARENT_START);
         if (apkPromptShowing || isFinishing()) {
             return;
         }
-        final java.io.File apk = com.qinghe.music163pro.util.LanTransferServer.pollPendingApk();
+        final java.io.File apk = LanTransferServer.pollPendingApk();
         if (apk == null) {
             return;
         }
         apkPromptShowing = true;
-        int remain = com.qinghe.music163pro.util.LanTransferServer.pendingApkCount();
+        int remain = LanTransferServer.pendingApkCount();
         final com.qinghe.music163pro.util.WatchPopup popup =
                 com.qinghe.music163pro.util.WatchPopup.create(this)
                         .title("检测到安装包")

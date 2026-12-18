@@ -537,6 +537,12 @@ public final class LanTransferServer {
             } else if ("GET".equalsIgnoreCase(method) && "/api/lan-bg".equals(path)) {
                 // 需求 2026-11-21 任务 1：网页背景图（独立存储 LanPageBackground，与播放页背景无关）
                 handleLanBackground(out);
+            } else if ("POST".equalsIgnoreCase(method) && "/api/volume".equals(path)) {
+                // 2026-12-13：网页监控里的音量卡片（滚轮 / 拖动 / 点击）
+                handleVolume(in, out, contentLength);
+            } else if ("POST".equalsIgnoreCase(method) && "/api/control".equals(path)) {
+                // 2026-12-13：网页音乐卡片右上角的播放控制栏
+                handleControl(in, out, contentLength);
             } else if ("GET".equalsIgnoreCase(method) && path.startsWith("/api/download/")) {
                 handleDownload(out, path.substring("/api/download/".length()));
             } else if ("DELETE".equalsIgnoreCase(method) && path.startsWith("/api/inbox/")) {
@@ -1091,6 +1097,16 @@ public final class LanTransferServer {
         }
         int cpuPercent = readCpuPercent();
 
+        // 2026-12-12：网页「系统监控」把网络项换成「今日播放净时长」。
+        // 取 PlaybackStats 的按天累计（暂停不计时，精确到秒），没有就报 0。
+        long todayPlayMs = 0;
+        try {
+            if (appContext != null) {
+                todayPlayMs = com.qinghe.music163pro.util.PlaybackStats.getTodayPlayMs(appContext);
+            }
+        } catch (Throwable ignored) {
+        }
+
         return "{"
                 + "\"playing\":" + playing + ","
                 + "\"song\":\"" + jsonEscape(songName) + "\","
@@ -1113,6 +1129,7 @@ public final class LanTransferServer {
                 + "\"memTotalMb\":" + memTotalMb + ","
                 + "\"memMaxMb\":" + memMaxMb + ","
                 + "\"cpuPercent\":" + cpuPercent + ","
+                + "\"todayPlayMs\":" + todayPlayMs + ","
                 // 2026-11-28：网页监控的「更新于」靠这个时间戳，没有它就只能显示静态文案
                 + "\"ts\":" + System.currentTimeMillis()
                 + "}";
@@ -1267,6 +1284,158 @@ public final class LanTransferServer {
             case "json": return "application/json";
             default:     return "application/octet-stream";
         }
+    }
+
+    // ==================== 网页遥控：音量 / 播放（2026-12-13） ====================
+
+    /**
+     * POST /api/volume —— 网页「手表状态」里的音量卡片调音量。
+     *
+     * <p>请求体二选一：</p>
+     * <ul>
+     *   <li>{@code {"percent":38}}：目标百分比（拖动 / 点击用，绝对值）</li>
+     *   <li>{@code {"delta":2}}：相对当前值（滚轮用，一次一格 = 2%）</li>
+     * </ul>
+     * <p>为什么滚轮也用百分比算而不是直接加减音量格：手表上 {@code STREAM_MUSIC}
+     * 通常只有 15 格，一格 ≈ 6.7%，2% 直接换算成格数会四舍五入成 0，滚半天没反应。
+     * 这里先在百分比空间里加，再落到格数；若因为取整没跨格，至少也推一格，
+     * 保证「滚一下一定动」。</p>
+     *
+     * <p>只影响本机 —— 这个服务就跑在手表上。网页选中别的设备时控件是锁死的，
+     * 不会把请求发到这里。</p>
+     */
+    private void handleVolume(InputStream in, OutputStream out, int contentLength) throws Exception {
+        int percent = -1;
+        int level = -1;
+        int max = 0;
+        String error = null;
+        try {
+            String body = readSmallBody(in, contentLength);
+            org.json.JSONObject req = body.isEmpty()
+                    ? new org.json.JSONObject() : new org.json.JSONObject(body);
+            android.content.Context ctx = appContext;
+            android.media.AudioManager am = ctx == null ? null : (android.media.AudioManager)
+                    ctx.getSystemService(android.content.Context.AUDIO_SERVICE);
+            if (am == null) {
+                error = "no audio service";
+            } else {
+                max = Math.max(1, am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC));
+                int cur = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC);
+                int curPercent = Math.round(cur * 100f / max);
+                int wantPercent;
+                if (req.has("percent")) {
+                    wantPercent = (int) Math.round(req.optDouble("percent", curPercent));
+                } else if (req.has("delta")) {
+                    wantPercent = curPercent + (int) Math.round(req.optDouble("delta", 0));
+                } else {
+                    wantPercent = curPercent;
+                }
+                wantPercent = Math.max(0, Math.min(100, wantPercent));
+                int target = Math.round(wantPercent * max / 100f);
+                // 取整后可能还停在原格：2% 的细调被 15 格吞掉了。至少推一格，别让滚轮空转。
+                if (target == cur && wantPercent != curPercent) {
+                    target = cur + (wantPercent > curPercent ? 1 : -1);
+                }
+                target = Math.max(0, Math.min(target, max));
+                try {
+                    am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, target, 0);
+                } catch (Exception e) {
+                    MusicLog.w(TAG, "网页调音量失败: " + e);
+                    error = "set volume failed";
+                }
+                level = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC);
+                percent = Math.round(level * 100f / max);
+            }
+        } catch (Exception e) {
+            MusicLog.w(TAG, "解析音量请求失败", e);
+            error = "bad request";
+        }
+        StringBuilder json = new StringBuilder();
+        json.append("{\"ok\":").append(error == null)
+                .append(",\"percent\":").append(percent)
+                .append(",\"level\":").append(level)
+                .append(",\"max\":").append(max);
+        if (error != null) {
+            json.append(",\"error\":\"").append(error.replace("\"", "'")).append('"');
+        }
+        json.append('}');
+        writeResponse(out, error == null ? 200 : 500, error == null ? "OK" : "Server Error",
+                "application/json; charset=utf-8", json.toString().getBytes("UTF-8"));
+    }
+
+    /**
+     * POST /api/control —— 网页音乐卡片右上角的控制栏（上一首 / 播放暂停 / 下一首）。
+     *
+     * <p>播放器用的是 ExoPlayer，只允许主线程碰，所以真正的动作 post 回主线程执行，
+     * 请求线程立刻返回 {@code ok}。这样网页不用等一首歌加载完才收到响应。</p>
+     */
+    private void handleControl(InputStream in, OutputStream out, int contentLength) throws Exception {
+        String action = "";
+        try {
+            String body = readSmallBody(in, contentLength);
+            if (!body.isEmpty()) {
+                action = new org.json.JSONObject(body).optString("action", "");
+            }
+        } catch (Exception e) {
+            MusicLog.w(TAG, "解析控制请求失败", e);
+        }
+        final String act = action;
+        boolean known = "prev".equals(act) || "next".equals(act) || "toggle".equals(act)
+                || "play".equals(act) || "pause".equals(act);
+        if (known) {
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                try {
+                    com.qinghe.music163pro.player.MusicPlayerManager pm =
+                            com.qinghe.music163pro.player.MusicPlayerManager.getInstance();
+                    if (pm == null) {
+                        return;
+                    }
+                    switch (act) {
+                        case "prev":   pm.previous(); break;
+                        case "next":   pm.next(); break;
+                        case "play":   pm.resume(); break;
+                        case "pause":  pm.pause(); break;
+                        default:       // toggle
+                            if (pm.isPlaying()) {
+                                pm.pause();
+                            } else {
+                                pm.resume();
+                            }
+                            break;
+                    }
+                    MusicLog.i(TAG, "网页控制: " + act);
+                } catch (Throwable t) {
+                    MusicLog.w(TAG, "网页控制执行失败: " + act, t);
+                }
+            });
+        }
+        byte[] body = ("{\"ok\":" + known + ",\"action\":\"" + act.replace("\"", "'") + "\"}")
+                .getBytes("UTF-8");
+        writeResponse(out, known ? 200 : 400, known ? "OK" : "Bad Request",
+                "application/json; charset=utf-8", body);
+    }
+
+    /**
+     * 读一个「小的」请求体（JSON 指令，几百字节），最多 4KB。
+     *
+     * <p>和上传不同：上传是按 Content-Length 边读边写盘，这里全部读进内存就够了，
+     * 也不该为了一个指令把超大 Content-Length 当真（防止被撑爆）。</p>
+     */
+    private static String readSmallBody(InputStream in, int contentLength) throws Exception {
+        if (contentLength <= 0) {
+            return "";
+        }
+        int n = Math.min(contentLength, 4096);
+        byte[] buf = new byte[n];
+        int off = 0;
+        while (off < n) {
+            int r = in.read(buf, off, n - off);
+            if (r < 0) {
+                break;
+            }
+            off += r;
+        }
+        return new String(buf, 0, off, "UTF-8");
     }
 
     private static void writeResponse(OutputStream out, int code, String status,

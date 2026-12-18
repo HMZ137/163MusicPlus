@@ -262,8 +262,15 @@ public class BilibiliApiHelper {
             try {
                 // Subtitle URLs sometimes start with "//" without scheme
                 String fullUrl = subtitleUrl;
+                if (fullUrl == null) {
+                    mainHandler.post(() -> callback.onResult(""));
+                    return;
+                }
                 if (fullUrl.startsWith("//")) {
                     fullUrl = "https:" + fullUrl;
+                } else if (fullUrl.startsWith("http://")) {
+                    // Android 9+ 默认禁明文，B 站旧字幕链接是 http，统一抬成 https
+                    fullUrl = "https://" + fullUrl.substring("http://".length());
                 }
 
                 String response = httpGet(fullUrl, null);
@@ -271,9 +278,13 @@ public class BilibiliApiHelper {
                 JSONArray body = json.optJSONArray("body");
 
                 if (body == null || body.length() == 0) {
+                    Log.w(TAG, "getSubtitle body 为空 url=" + fullUrl
+                            + " resp=" + (response.length() > 200
+                            ? response.substring(0, 200) : response));
                     mainHandler.post(() -> callback.onResult(""));
                     return;
                 }
+                Log.i(TAG, "getSubtitle body=" + body.length() + " url=" + fullUrl);
 
                 StringBuilder lrc = new StringBuilder();
                 for (int i = 0; i < body.length(); i++) {
@@ -445,11 +456,64 @@ public class BilibiliApiHelper {
                         }
                     }
                 }
+                // 2026-12-18：人工上传的 CC 字幕（zh-Hans / zh）在 /x/player/wbi/v2 里
+                // 可能根本不出现（只回 AI 轨，或直接空列表），表现就是「有 AI 字幕的视频正常，
+                // 有人工字幕的视频提示没字幕」。播放器的另一条字幕入口 /x/v2/dm/view
+                // 同样返回 subtitle 块且不做登录门控，实测人工 CC / AI 轨都能拿到，
+                // 主接口没拿到可用 subtitle_url 时走它兜底。
+                boolean hasUsableUrl = false;
+                for (SubtitleInfo s : subtitles) {
+                    if (s != null && s.subtitleUrl != null && !s.subtitleUrl.isEmpty()) {
+                        hasUsableUrl = true;
+                        break;
+                    }
+                }
+                if (!hasUsableUrl) {
+                    try {
+                        String dmUrl = "https://api.bilibili.com/x/v2/dm/view?oid=" + cid + "&type=1";
+                        JSONObject dmJson = new JSONObject(httpGet(dmUrl, cookie));
+                        int dmCode = dmJson.optInt("code", -1);
+                        if (dmCode == 0) {
+                            JSONObject dmData = dmJson.optJSONObject("data");
+                            JSONObject dmSubtitle = dmData == null ? null : dmData.optJSONObject("subtitle");
+                            JSONArray dmArr = dmSubtitle == null ? null : dmSubtitle.optJSONArray("subtitles");
+                            List<SubtitleInfo> fallback = new ArrayList<>();
+                            if (dmArr != null) {
+                                for (int i = 0; i < dmArr.length(); i++) {
+                                    JSONObject s = dmArr.getJSONObject(i);
+                                    String lan = s.optString("lan", "");
+                                    String lanDoc = s.optString("lan_doc", "");
+                                    String subUrl = s.optString("subtitle_url", "");
+                                    fallback.add(new SubtitleInfo(lan, lanDoc, subUrl));
+                                }
+                            }
+                            if (!fallback.isEmpty()) {
+                                subtitles = fallback;
+                                Log.i(TAG, "getSubtitleList dm/view 兜底成功 bvid=" + bvid
+                                        + " cid=" + cid + " count=" + subtitles.size());
+                            } else {
+                                Log.i(TAG, "getSubtitleList dm/view 兜底也为空 bvid=" + bvid + " cid=" + cid);
+                            }
+                        } else {
+                            Log.w(TAG, "getSubtitleList dm/view 兜底 code=" + dmCode);
+                        }
+                    } catch (Exception e) {
+                        Log.w(TAG, "getSubtitleList dm/view 兜底失败", e);
+                    }
+                }
+
+                // 2026-12-12：把「为什么没字幕」也打出来。need_login_subtitle=true 表示
+                // 该视频有字幕但要求登录，未登录时 subtitles 恒为空 —— 这是最常误判成「没字幕」的坑。
                 Log.i(TAG, "getSubtitleList bvid=" + bvid + " cid=" + cid
                         + " count=" + subtitles.size()
-                        + " dataKeys=" + (data == null ? "null" : data.names()));
+                        + " needLoginSub=" + (data == null ? "?" : data.optBoolean("need_login_subtitle"))
+                        + " loggedIn=" + (cookie != null && cookie.contains("SESSDATA")));
+                if (subtitles.isEmpty() && data != null) {
+                    Log.i(TAG, "getSubtitleList raw subtitle=" + (subtitle == null ? "null" : subtitle.toString()));
+                }
 
-                mainHandler.post(() -> callback.onResult(subtitles));
+                final List<SubtitleInfo> result = subtitles;
+                mainHandler.post(() -> callback.onResult(result));
             } catch (Exception e) {
                 Log.e(TAG, "getSubtitleList error", e);
                 postError(callback, e.getMessage());
@@ -534,6 +598,11 @@ public class BilibiliApiHelper {
                 }
                 String newSeid = data.optString("seid", "");
                 if (!newSeid.isEmpty()) {
+                    // 2026-12-12：给缓存加个上限 —— 这是静态 Map，以前搜索过的关键词只增不减，
+                    // 长会话里会一直挂着。超过 40 个就整体清空（重建代价只是再搜一次）。
+                    if (SEID_CACHE.size() >= 40) {
+                        SEID_CACHE.clear();
+                    }
                     SEID_CACHE.put(kw, newSeid);
                 }
                 List<BilibiliSearchVideo> videos = new ArrayList<>();

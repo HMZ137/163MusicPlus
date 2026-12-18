@@ -162,11 +162,13 @@ public class ArtistDetailActivity extends BaseWatchActivity implements ArtistPag
     private void showArtistMenu() {
         final boolean toUnsubscribe = subscribed;
         String[] labels = {
+                "随机播放本页",
                 toUnsubscribe ? "取消收藏歌手" : "收藏歌手",
                 "相似歌手",
                 "刷新",
         };
         Runnable[] actions = {
+                this::playShuffledCurrentPage,
                 this::toggleSubscribe,
                 this::openSimilarArtists,
                 this::refreshCurrentPage,
@@ -177,6 +179,15 @@ public class ArtistDetailActivity extends BaseWatchActivity implements ArtistPag
                 actions[which].run();
             }
         });
+    }
+
+    /** 菜单动作：随机播放当前这一页（热门 50 首 / 全部歌曲）。 */
+    private void playShuffledCurrentPage() {
+        ArtistPageFragment page = currentPage();
+        if (page == null) {
+            return;
+        }
+        page.playShuffled();
     }
 
     /** 独立信息行：显示「当前页 · 数量」；数据还没回来时先显示页名，不留空白行。 */

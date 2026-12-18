@@ -21,6 +21,17 @@ public final class LocalMusicCache {
 
     private static final String FILE_NAME = "local_music_cache.json";
 
+    /**
+     * 排序 / 分组口径的版本号。口径一变（例：2026-12-15 的「标签由排序键派生」、
+     * 「缓存里的曲目顺序必须与分组同源」），旧缓存里的顺序与分组就是错的 ——
+     * 读到时把 sortMode 置为 -1，让页面触发一次后台重排，
+     * 而不是拿旧分组去喂字母跳转（那正是「字母查找失效」的表现）。
+     *
+     * <p>2026-12-15 升到 3：之前的写入把**未排序**的 allSongs 和排序后算出的分组一起落盘
+     * （顺序与分组对不上）。除了版本号，读时还会 {@link #groupsConsistent} 自检。</p>
+     */
+    private static final int SORT_ALGO = 3;
+
     private LocalMusicCache() {
     }
 
@@ -57,7 +68,8 @@ public final class LocalMusicCache {
             int n = fis.read(buf);
             String raw = new String(buf, 0, Math.max(0, n), "UTF-8");
             JSONObject obj = new JSONObject(raw);
-            out.sortMode = obj.optInt("sortMode", -1);
+            out.sortMode = obj.optInt("sortAlgo", 0) == SORT_ALGO
+                    ? obj.optInt("sortMode", -1) : -1;
             JSONArray arr = obj.optJSONArray("songs");
             if (arr != null) {
                 for (int i = 0; i < arr.length(); i++) {
@@ -91,6 +103,15 @@ public final class LocalMusicCache {
                     out.starts[i] = startsArr.optInt(i, 0);
                     out.counts[i] = countsArr.optInt(i, 0);
                 }
+                // 自检：分组必须与缓存里的曲目顺序对得上（首尾相接、下标不越界、
+                // 每组首曲的标签确实等于该组字母、字母 A→Z 且 # 在最后、同字母只有一段）。
+                // 对不上就把分组当没有、强制重排 —— 绝不拿脏分组去喂字母跳转。
+                if (!groupsConsistent(out)) {
+                    out.letters = new char[0];
+                    out.starts = new int[0];
+                    out.counts = new int[0];
+                    out.sortMode = -1;
+                }
             }
         } catch (Throwable ignored) {
         }
@@ -118,6 +139,7 @@ public final class LocalMusicCache {
             }
             JSONObject obj = new JSONObject();
             obj.put("sortMode", sortMode);
+            obj.put("sortAlgo", SORT_ALGO);
             obj.put("savedAt", System.currentTimeMillis());
             obj.put("songs", arr);
             if (letters != null && starts != null && counts != null
@@ -140,6 +162,65 @@ public final class LocalMusicCache {
             fos.close();
         } catch (Throwable ignored) {
         }
+    }
+
+    /** 排序方式对应的字段（与分组口径一致：0 曲名 / 1 曲师 / 2 专辑）。 */
+    private static String keyOf(com.qinghe.music163pro.model.Song song, int sortMode) {
+        if (song == null) {
+            return "";
+        }
+        switch (sortMode) {
+            case 1:
+                return song.getArtist() == null ? "" : song.getArtist();
+            case 2:
+                return song.getAlbum() == null ? "" : song.getAlbum();
+            default:
+                return song.getName() == null ? "" : song.getName();
+        }
+    }
+
+    /**
+     * 校验缓存里的字母分组是否与曲目顺序自洽。
+     *
+     * <p>字母跳转按「连续段」记首曲下标，所以要求：每段条数 &gt; 0、下标首尾相接且不越界；
+     * 段标签必须是 A–Z 或 {@code #}，按 A→Z 递增且 {@code #} 只在最后；同一字母只允许一段；
+     * 每段第一首的标签确实等于该段字母。任意一条不满足，这份分组就是脏的。</p>
+     */
+    private static boolean groupsConsistent(Snapshot snap) {
+        int n = snap.songs.size();
+        if (n == 0 || snap.letters.length == 0) {
+            return false;
+        }
+        int expectStart = 0;
+        char prev = 0;
+        for (int i = 0; i < snap.letters.length; i++) {
+            char c = snap.letters[i];
+            int start = snap.starts[i];
+            int count = snap.counts[i];
+            if (count <= 0 || start != expectStart || start + count > n) {
+                return false;
+            }
+            boolean other = c == ScriptSort.OTHER;
+            boolean upper = c >= 'A' && c <= 'Z';
+            if (!other && !upper) {
+                return false;
+            }
+            if (i > 0) {
+                if (other) {
+                    return false;   // # 之后不能再有组
+                }
+                if (prev == ScriptSort.OTHER || c <= prev) {
+                    return false;   // 严格递增，且 # 只会在最后
+                }
+            }
+            char firstLabel = ScriptSort.labelCharOf(keyOf(snap.songs.get(start), snap.sortMode));
+            if (firstLabel != c) {
+                return false;
+            }
+            expectStart = start + count;
+            prev = c;
+        }
+        return expectStart == n;
     }
 
     /** 手动失效（下次进页必须重新扫描）。 */

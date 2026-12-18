@@ -499,7 +499,7 @@ public class MusicPlayerManager {
                                         play(retryUrl, resumePositionMs, shouldPlayWhenReady);
                                     } else if (callback != null) {
                                         mainHandler.post(() -> callback.onError(
-                                                "播放错误: " + what));
+                                                playErrorMessage(what)));
                                     }
                                 }
 
@@ -507,12 +507,12 @@ public class MusicPlayerManager {
                                 public void onError(String message) {
                                     if (callback != null) {
                                         mainHandler.post(() -> callback.onError(
-                                                "播放错误: " + what));
+                                                playErrorMessage(what)));
                                     }
                                 }
                             });
                 } else if (callback != null) {
-                    mainHandler.post(() -> callback.onError("播放错误: " + what));
+                    mainHandler.post(() -> callback.onError(playErrorMessage(what)));
                 }
                 return true;
             });
@@ -994,43 +994,111 @@ public class MusicPlayerManager {
      * 「到底自动加载更多」的行为。单曲循环只作用于「自动播完」，手动点下一首照常切歌，
      * 与主流播放器一致。</p>
      */
-    /** 听歌打卡门槛：播放满多少毫秒才上报（跟着网易的习惯，避免划歌也记一笔）。 */
+    /** 听歌打卡门槛：每次上报至少要有多少毫秒的实际播放（避免划歌也记一笔）。 */
     private static final int SCROBBLE_MIN_MS = 30_000;
-    private long scrobbledSongId = -1L;
+
+    // ===== 听歌时长上报（2026-12-16 重做）=====
+    // 旧实现：播放到 30 秒时给服务端发一次打卡，time 取「那一刻的播放进度」（≈30 秒）——
+    // 一首 16 分钟的歌放完，报告里也只算几十秒/两分钟。
+    // 新实现：实际播放时间按墙上时钟累计（暂停不计）；到 30 秒先发 startplay（进最近播放），
+    // 在暂停 / 切歌 / 播完时把这一段的真实时长作为 play 的 time 上报；
+    // 每段上报后清零，继续听再累计（多次上报的时长在服务端累加 = 真实听歌时长）。
+    private long scrobbleSongId = -1L;
+    private long scrobbleSourceId = 0L;
+    /** 已结束段累计的播放毫秒（尚未上报）。 */
+    private long scrobbleListenMs = 0L;
+    /** 当前正在计时段的起点（wall clock，0 = 未在计时）。 */
+    private long scrobbleClockStartMs = 0L;
+    /** 本轮会话是否已发过 startplay。 */
+    private boolean scrobbleStartSent = false;
+
+    private void beginScrobbleSession(Song song) {
+        scrobbleSongId = (song != null && song.getId() > 0) ? song.getId() : -1L;
+        scrobbleSourceId = sourcePlaylistId > 0 ? sourcePlaylistId : 0L;
+        scrobbleListenMs = 0L;
+        scrobbleClockStartMs = 0L;
+        scrobbleStartSent = false;
+    }
+
+    /** 开始计时（同一段里重复调用不会重置起点）。 */
+    private void startScrobbleClock() {
+        if (scrobbleSongId <= 0) {
+            Song song = getCurrentSong();
+            if (song != null && song.getId() > 0) {
+                beginScrobbleSession(song);
+            }
+        }
+        if (scrobbleSongId > 0 && scrobbleClockStartMs == 0L) {
+            scrobbleClockStartMs = System.currentTimeMillis();
+        }
+    }
+
+    /** 停止计时，把这一段的实际时长累进 {@link #scrobbleListenMs}。 */
+    private void stopScrobbleClock() {
+        if (scrobbleClockStartMs <= 0L) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        long dt = now - scrobbleClockStartMs;
+        scrobbleClockStartMs = 0L;
+        // 明显异常的间隔（休眠 / 时钟跳变）不计入
+        if (dt > 0 && dt < 12 * 60 * 60 * 1000L) {
+            scrobbleListenMs += dt;
+        }
+    }
+
+    /** 把已经攒够（≥30 秒）的这段播放时长作为 play 上报，并把计数清零。 */
+    private void flushScrobbleReport() {
+        if (scrobbleSongId <= 0 || scrobbleListenMs < SCROBBLE_MIN_MS) {
+            return;
+        }
+        long durationMs = getDuration();
+        long ms = scrobbleListenMs;
+        if (durationMs > 0 && ms > durationMs) {
+            ms = durationMs;
+        }
+        int seconds = (int) Math.max(1L, ms / 1000L);
+        if (!scrobbleStartSent) {
+            scrobbleStartSent = true;
+            MusicApiHelper.scrobbleStart(scrobbleSongId, scrobbleSourceId, getCookie());
+        }
+        MusicApiHelper.scrobblePlay(scrobbleSongId, scrobbleSourceId, seconds, getCookie());
+        MusicLog.i("Scrobble", "播放时长上报: songId=" + scrobbleSongId
+                + " time=" + seconds + "s sourceId=" + scrobbleSourceId);
+        scrobbleListenMs = 0L;
+    }
+
+    /** 切歌 / 停止：先结算旧歌，再清掉会话（新歌由 beginScrobbleSession 开新一轮）。 */
+    private void finishScrobbleSession() {
+        stopScrobbleClock();
+        flushScrobbleReport();
+        scrobbleSongId = -1L;
+        scrobbleSourceId = 0L;
+        scrobbleListenMs = 0L;
+        scrobbleClockStartMs = 0L;
+        scrobbleStartSent = false;
+    }
 
     /**
-     * 播放满 30 秒给服务端打一次卡（每首歌只报一次）。
-     * 由界面的进度定时器调用，因此不额外引入定时器。
+     * 播放超过 30 秒时先发 startplay（进「最近播放」）。由界面的进度定时器调用，不额外加定时器。
+     * 真正带时长的 play 上报在暂停 / 切歌 / 播完时由 {@link #flushScrobbleReport()} 完成。
      */
     public void reportPlayIfNeeded() {
         Song song = getCurrentSong();
         if (song == null || song.getId() <= 0 || !isPlaying()) {
             return;
         }
-        if (scrobbledSongId == song.getId()) {
-            return;
+        if (scrobbleSongId != song.getId()) {
+            beginScrobbleSession(song);
         }
-        if (getCurrentPosition() < SCROBBLE_MIN_MS) {
-            return;
+        long listened = scrobbleListenMs + (scrobbleClockStartMs > 0L
+                ? Math.max(0L, System.currentTimeMillis() - scrobbleClockStartMs) : 0L);
+        if (!scrobbleStartSent && listened >= SCROBBLE_MIN_MS) {
+            scrobbleStartSent = true;
+            MusicApiHelper.scrobbleStart(song.getId(), scrobbleSourceId, getCookie());
+            MusicLog.i("Scrobble", "听歌打卡 startplay: songId=" + song.getId()
+                    + " sourceId=" + scrobbleSourceId);
         }
-        scrobbledSongId = song.getId();
-        // 2026-12-08：实测只有「真实歌单 id」作 sourceId 才会被官方计入，
-        // 用 songId 兜底会返回 code:200 但静默丢弃。来源无效时干脆不发。
-        if (sourcePlaylistId <= 0) {
-            android.util.Log.i("Scrobble", "跳过打卡：无有效歌单来源 songId=" + song.getId());
-            return;
-        }
-        // time 传真实播放秒数（官方「听歌时长」按它累计），不超过歌曲总时长
-        long durationMs = getDuration();
-        long playedMs = getCurrentPosition();
-        if (durationMs > 0 && playedMs > durationMs) {
-            playedMs = durationMs;
-        }
-        int playedSeconds = (int) (playedMs / 1000L);
-        android.util.Log.i("Scrobble", "触发打卡: songId=" + song.getId()
-                + " pos=" + getCurrentPosition() + " time=" + playedSeconds
-                + " sourceId=" + sourcePlaylistId);
-        MusicApiHelper.scrobble(song.getId(), sourcePlaylistId, playedSeconds, getCookie());
     }
 
     /** 取不到播放地址时最多连续自动跳过几首（防整列表灰歌时无限跳）。 */
@@ -1314,6 +1382,8 @@ public class MusicPlayerManager {
         notifySongChanged(song);
         savePlaybackState();
 
+        // 2026-12-16：听歌时长会话会在 notifySongChanged 里重开（旧实现这里的 scrobbledSongId 已废弃）。
+
         // 2026-11-28 修「本地收藏走了直链解析」：
         // 这里曾经有一段「只要 url 是 http(s) 就走 DirectPlayback 下载」的分支。
         // 那段是给早期「把网络直链直接塞进播放列表」用的，但直链入口早已改成
@@ -1384,6 +1454,15 @@ public class MusicPlayerManager {
         // MediaPlayer 错误循环走的是 play() 内部重试、不经过这里，所以不会重新打开死循环。
         errorRetrySongId = -1;
 
+        // 2026-12-16：无网络时点播在线歌曲，以前继续走直连兜底 → MediaPlayer 静默失败，
+        // 界面只像「跑马灯重新滚了一下」，用户不知道发生了什么。这里直接提示解析失败。
+        if (!hasActiveNetwork()) {
+            if (callback != null) {
+                mainHandler.post(() -> callback.onError("解析失败：网络不可用，请检查网络后重试"));
+            }
+            return;
+        }
+
         // Always fetch a fresh URL to avoid expired URL issues.
         // NetEase song URLs are time-limited, so cached URLs may not work.
         String cookie = getCookie();
@@ -1414,6 +1493,13 @@ public class MusicPlayerManager {
 
             @Override
             public void onError(String message) {
+                if (!hasActiveNetwork()) {
+                    if (callback != null) {
+                        mainHandler.post(() -> callback.onError(
+                                "解析失败：网络不可用，请检查网络后重试"));
+                    }
+                    return;
+                }
                 // Fallback: try cached URL if available
                 if (song.getUrl() != null && !song.getUrl().isEmpty()) {
                     currentlyPlayingSongId = song.getId();
@@ -1984,9 +2070,51 @@ public class MusicPlayerManager {
         return cookieValue;
     }
 
+    /**
+     * 当前是否有可用的活动网络。2026-12-16：用于「无网络时点播放在线歌曲」的解析失败提示。
+     *
+     * <p>拿不到 ConnectivityManager 时按「有网」处理，宁可让后续流程照常尝试，
+     * 也不要因为系统查询异常把正常播放拦下来。</p>
+     */
+    private boolean hasActiveNetwork() {
+        try {
+            if (appContext == null) {
+                return true;
+            }
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager)
+                    appContext.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) {
+                return true;
+            }
+            if (Build.VERSION.SDK_INT >= 23) {
+                android.net.Network network = cm.getActiveNetwork();
+                if (network == null) {
+                    return false;
+                }
+                android.net.NetworkCapabilities caps = cm.getNetworkCapabilities(network);
+                return caps != null && caps.hasCapability(
+                        android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET);
+            }
+            android.net.NetworkInfo info = cm.getActiveNetworkInfo();
+            return info != null && info.isConnected();
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
+    /** MediaPlayer 播放失败的提示文案：没网时明确说「解析失败」，而不是只丢一个错误码。 */
+    private String playErrorMessage(int what) {
+        return hasActiveNetwork()
+                ? "播放错误: " + what
+                : "解析失败：网络不可用，请检查网络后重试";
+    }
+
     private void notifySongChanged(Song song) {
         // 播放统计挂在这里：这是「歌曲变了」的唯一出口，不会漏事件
         PlaybackStats.onSongStarted(appContext, song);
+        // 2026-12-16：切歌先结算上一首的听歌时长并上报，再给新歌开一轮新会话
+        finishScrobbleSession();
+        beginScrobbleSession(song);
         if (callback != null) {
             mainHandler.post(() -> callback.onSongChanged(song));
         }
@@ -1995,6 +2123,13 @@ public class MusicPlayerManager {
     private void notifyPlayStateChanged(boolean playing) {
         // 同理，「播放状态变了」也只从这里出去，统计的起表 / 结算挂在这一处即可
         PlaybackStats.onPlayStateChanged(appContext, playing);
+        // 2026-12-16 听歌时长：开始播就起表；暂停 / 停止结算这一段并上报（≥30 秒才发）
+        if (playing) {
+            startScrobbleClock();
+        } else {
+            stopScrobbleClock();
+            flushScrobbleReport();
+        }
         if (callback != null) {
             mainHandler.post(() -> callback.onPlayStateChanged(playing));
         }

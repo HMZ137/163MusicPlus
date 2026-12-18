@@ -1,112 +1,114 @@
 package com.qinghe.music163pro.activity;
 
 import android.content.Intent;
+import android.graphics.Typeface;
 import android.os.Bundle;
-import android.view.View;
-import android.view.ViewGroup;
+import android.util.TypedValue;
+import android.view.Gravity;
 import android.widget.LinearLayout;
+import android.widget.RelativeLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import com.qinghe.music163pro.R;
 import com.qinghe.music163pro.util.LanPageBackground;
+import com.qinghe.music163pro.util.M3Ui;
+import com.qinghe.music163pro.util.ThemeManager;
+import com.qinghe.music163pro.util.UiKit;
+import com.qinghe.music163pro.util.WatchBackButton;
 
 /**
  * 局域网传歌网页背景（需求 2026-11-21 任务 1）：选图 + 模糊档位。
+ *
+ * <p><b>2026-12-12 M3E 重做</b>：改版前是三个长得一模一样的大圆角按钮 ——
+ * 全是「主色文字 + 深灰底」，看不出哪个是主操作、哪个是清除、当前又是什么状态；
+ * 标题也用 15sp sp 字号配手写 padding，和别的 M3E 页不同源。</p>
+ *
+ * <p>现在：状态进「键值行」，动作进「可点行」，说明进「正文」；模糊档位单独成组。</p>
  */
 public class LanPageBackgroundActivity extends BaseWatchActivity {
 
     private static final int REQ_PICK = 4101;
+
+    private static final String[] BLUR_LABELS = {"关闭", "弱", "中", "强"};
+
+    /** 当前是否已设置背景图（键值行右侧的值）。 */
+    private TextView tvHasImage;
+    /** 模糊档位（键值行右侧的值）。 */
     private TextView tvBlur;
-    private TextView tvState;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(getResources().getColor(R.color.bg_dark));
+        scroll.setBackgroundColor(UiKit.COLOR_BG_SURFACE);
         scroll.setFillViewport(true);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dpToPx(8), dpToPx(8), dpToPx(8), dpToPx(16));
-        scroll.addView(root, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.setPadding(M3Ui.px(this, 12), 0, M3Ui.px(this, 12), M3Ui.px(this, 24));
+        scroll.addView(root);
+        setContentView(scroll);
+
+        RelativeLayout titleBar = new RelativeLayout(this);
+        titleBar.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        WatchBackButton.applyTitleBarInset(this, titleBar);
 
         TextView title = new TextView(this);
         title.setText("局域网网页背景");
-        title.setTextColor(com.qinghe.music163pro.util.ThemeManager.onSurface(this));
-        title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15);
-        title.setGravity(android.view.Gravity.CENTER);
-        title.setPadding(0, dpToPx(4), 0, dpToPx(10));
-        root.addView(title);        com.qinghe.music163pro.util.WatchBackButton.applyTitleBarInset(this, title);
+        title.setTextColor(ThemeManager.onSurface(this));
+        title.setTextSize(TypedValue.COMPLEX_UNIT_PX,
+                getResources().getDimensionPixelSize(R.dimen.watch_title_text_size));
+        title.setTypeface(null, Typeface.BOLD);
+        title.setGravity(Gravity.CENTER);
+        title.setLayoutParams(new RelativeLayout.LayoutParams(
+                RelativeLayout.LayoutParams.MATCH_PARENT,
+                RelativeLayout.LayoutParams.WRAP_CONTENT));
+        titleBar.addView(title);
+        root.addView(titleBar);
+        WatchBackButton.alignTitleStart(this, title);
 
-
-        root.addView(button("选择背景图片", v ->
+        // ── 组 1：背景图 ──
+        LinearLayout imageCard = M3Ui.section(root, "背景图");
+        tvHasImage = M3Ui.keyValueEditable(imageCard, "当前", "未设置");
+        M3Ui.actionRow(imageCard, "选择图片", "从相册挑一张，作为上传页背景", () ->
                 startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT)
-                                .setType("image/*"), REQ_PICK)));
-
-        tvBlur = button("", v -> {
-            int next = (LanPageBackground.getBlurLevel(this) + 1) % 4;
-            LanPageBackground.setBlurLevel(this, next);
-            refresh();
-            Toast.makeText(this, "模糊档位已切换", Toast.LENGTH_SHORT).show();
-        });
-        root.addView(tvBlur);
-
-        tvState = button("清除背景图片", v -> {
+                        .setType("image/*"), REQ_PICK));
+        M3Ui.actionRow(imageCard, "清除背景", "恢复上传页默认深色", () -> {
             LanPageBackground.clear(this);
             refresh();
-            Toast.makeText(this, "已清除，网页恢复默认深色", Toast.LENGTH_SHORT).show();
+            UiKit.toast(this, "已清除，网页恢复默认深色");
         });
-        root.addView(tvState);
 
-        TextView hint = new TextView(this);
-        hint.setText("背景图通过 /api/lan-bg 下发给上传页；未设置时网页用默认深色。");
-        hint.setTextColor(com.qinghe.music163pro.util.ThemeManager.onSurfaceVariant(this));
-        hint.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 10);
-        hint.setPadding(dpToPx(8), dpToPx(10), dpToPx(8), 0);
-        root.addView(hint);
+        // ── 组 2：模糊 ──
+        LinearLayout blurCard = M3Ui.section(root, "模糊");
+        tvBlur = M3Ui.keyValueEditable(blurCard, "强度", "关闭");
+        M3Ui.actionRow(blurCard, "切换档位", "关闭 → 弱 → 中 → 强，循环切换", () -> {
+            int next = (LanPageBackground.getBlurLevel(this) + 1) % BLUR_LABELS.length;
+            LanPageBackground.setBlurLevel(this, next);
+            refresh();
+        });
+        M3Ui.body(blurCard, "模糊越强，网页上的歌名与按钮越清楚；纯色背景图可以放心用强档。");
 
-        setContentView(scroll);
+        // ── 组 3：说明 ──
+        LinearLayout helpCard = M3Ui.section(root, "说明");
+        M3Ui.body(helpCard,
+                "背景图由手表通过 /api/lan-bg 下发给上传页，只在局域网内传输，不上传任何服务器。"
+                        + "没设置时上传页用默认深色。");
+
         refresh();
     }
 
-    private TextView button(String label, View.OnClickListener l) {
-        TextView btn = new TextView(this);
-        btn.setText(label);
-        btn.setTextColor(com.qinghe.music163pro.util.ThemeManager.accentColor(this));
-        btn.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13);
-        btn.setGravity(android.view.Gravity.CENTER);
-        btn.setPadding(dpToPx(12), dpToPx(12), dpToPx(12), dpToPx(12));
-        // 代码 ripple：涟漪色用运行时主题色（含自定义 hex），不用 ?attr 避免"不跟随自定义主题"
-        android.graphics.drawable.GradientDrawable bd = new android.graphics.drawable.GradientDrawable();
-        bd.setColor(0xFF1E1F24);
-        bd.setCornerRadius(dpToPx(14));
-        android.graphics.drawable.GradientDrawable mk = new android.graphics.drawable.GradientDrawable();
-        mk.setColor(0xFFFFFFFF);
-        mk.setCornerRadius(dpToPx(14));
-        btn.setBackground(new android.graphics.drawable.RippleDrawable(
-                android.content.res.ColorStateList.valueOf(
-                        com.qinghe.music163pro.util.UiKit.withAlpha(
-                                com.qinghe.music163pro.util.UiKit.COLOR_ACCENT, 0x33)),
-                bd, mk));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dpToPx(6);
-        btn.setLayoutParams(lp);
-        btn.setClickable(true);
-        btn.setFocusable(true);
-        btn.setOnClickListener(l);
-        return btn;
-    }
-
     private void refresh() {
-        tvBlur.setText("模糊强度：" + new String[]{"关闭", "弱", "中", "强"}
-                [LanPageBackground.getBlurLevel(this)] + "（点按切换）");
-        tvState.setText(LanPageBackground.has(this) ? "已设置背景图（点清除）" : "未设置背景图");
+        if (tvHasImage != null) {
+            tvHasImage.setText(LanPageBackground.has(this) ? "已设置" : "未设置");
+        }
+        if (tvBlur != null) {
+            int level = LanPageBackground.getBlurLevel(this);
+            tvBlur.setText(BLUR_LABELS[Math.max(0, Math.min(BLUR_LABELS.length - 1, level))]);
+        }
     }
 
     @Override
@@ -116,7 +118,7 @@ public class LanPageBackgroundActivity extends BaseWatchActivity {
                 && data.getData() != null) {
             LanPageBackground.save(this, data.getData());
             refresh();
-            Toast.makeText(this, "已保存网页背景", Toast.LENGTH_SHORT).show();
+            UiKit.toast(this, "已保存网页背景");
         }
     }
 }

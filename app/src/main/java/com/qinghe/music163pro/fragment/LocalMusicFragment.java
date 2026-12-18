@@ -97,6 +97,16 @@ public class LocalMusicFragment extends Fragment {
     private final List<Character> groupLetters = new ArrayList<>();
     private int[] groupStarts = new int[0];
     private int[] groupCounts = new int[0];
+    /**
+     * 字母跳转待落地的目标（2026-12-15 重做）。**记字母而不是下标**：从打开字母选择页到返回之间，
+     * 列表会被扫描收尾 / 读标签 / 缓存首屏整体换过，旧下标就落到别处；字母是稳定锚点，
+     * 落地时在当时的列表里重新查。{@code 0} 表示没有待落地的跳转。
+     */
+    private char pendingLetter = 0;
+    /** 字母已不在当前列表里（例如搜索过滤后）时的下标兜底；-1 表示没有。 */
+    private int pendingLetterFallback = -1;
+    private static final String STATE_PENDING_LETTER = "pending_letter";
+    private static final String STATE_PENDING_FALLBACK = "pending_letter_fallback";
     /** 「从列表移除」的隐藏路径（只过滤列表展示，不删卡里的文件）。 */
     private final Set<String> hiddenPaths = new LinkedHashSet<>();
 
@@ -218,11 +228,37 @@ public class LocalMusicFragment extends Fragment {
             }
         };
         listView.setAdapter(adapter);
+        // 2026-12-15：列表上下渐隐（与歌词页同一观感，DST_OUT 真透明化）。
+        // 之前 UiKit.attachListTopFade 只写好了工具、全工程没有调用点 —— 列表页其实一直没挂上。
+        try {
+            com.qinghe.music163pro.util.UiKit.attachListTopFade(requireActivity(), listView);
+        } catch (Throwable ignored) {
+        }
         listView.setOnItemClickListener((parent, v, position, id) -> playFrom(position));
+        // 用户一碰列表就说明他已经自己接手滚动：清掉「待落地字母」，
+        // 后面扫描收尾 / 读标签再重建列表时不要把他刚滚到的位置拽回去
+        listView.setOnTouchListener((v, event) -> {
+            if (event.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
+                clearPendingLetter();
+            }
+            return false;
+        });
+        if (savedInstanceState != null) {
+            pendingLetter = savedInstanceState.getChar(STATE_PENDING_LETTER, (char) 0);
+            pendingLetterFallback = savedInstanceState.getInt(STATE_PENDING_FALLBACK, -1);
+        }
 
         applyMode();
         updateEmptyState();
         startScan();
+    }
+
+    @Override
+    public void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        // 页面被重建（进程回收 / 配置变化）时把「待落地字母」带过去，回来还能跳到那个字母
+        outState.putChar(STATE_PENDING_LETTER, pendingLetter);
+        outState.putInt(STATE_PENDING_FALLBACK, pendingLetterFallback);
     }
 
     @Override
@@ -231,8 +267,9 @@ public class LocalMusicFragment extends Fragment {
         if (multiSelect != null) {
             multiSelect.exitSelectionMode();
         }
-        // 2026-12-07：播放状态可能在别的页面变过，回来重画一遍让「正在播放」高亮跟上
-        if (listView != null) {
+        // 2026-12-15：字母跳转在等落地时**不要** invalidateViews —— 它会 rememberSyncState()
+        // 把同步位置重置回当前第一项，把刚设好的跳转目标冲掉（见 applyPendingLetterJump）。
+        if (listView != null && pendingLetter == 0 && pendingLetterFallback < 0) {
             listView.invalidateViews();
         }
     }
@@ -303,6 +340,14 @@ public class LocalMusicFragment extends Fragment {
                                         "add_to_local_playlist",
                                         getString(R.string.add_to_local_playlist),
                                         com.qinghe.music163pro.util.ThemeManager.accentColor(requireContext())));
+                                // 2026-12-16：「匹配歌词并缓存」——联网匹配选中本地曲目的歌词并写进
+                                // 应用私有缓存（LyricCache），断网也能在歌词页显示。
+                                // 底栏一格只能放两字，shortLabel 会把它压成「歌词」，不增行不挤高度。
+                                actions.add(new MultiSelectController.Action(
+                                        "match_lyrics",
+                                        "匹配歌词并缓存",
+                                        com.qinghe.music163pro.util.ThemeManager.accentColor(requireContext()),
+                                        R.drawable.ic_music_note));
                                 // 「移出列表」：只从这个列表里去掉，**不删**卡里的文件（见 LocalMusicHides）
                                 actions.add(new MultiSelectController.Action(
                                         "hide_from_list",
@@ -320,6 +365,8 @@ public class LocalMusicFragment extends Fragment {
                                     playNextSelected(positions);
                                 } else if ("add_to_local_playlist".equals(action.id)) {
                                     addSelectedToPlaylist(positions);
+                                } else if ("match_lyrics".equals(action.id)) {
+                                    matchLyricsAndCache(positions);
                                 } else if ("hide_from_list".equals(action.id)) {
                                     hideSelectedFromList(positions);
                                 }
@@ -450,7 +497,8 @@ public class LocalMusicFragment extends Fragment {
                         } else if (!advanced) {
                             scanStatus = null;
                         }
-                        applySearch(searchQuery);
+                        // 重建列表时保住用户当前看到的位置（尤其是刚点了字母跳转）
+                        applySearchKeepingPosition(searchQuery);
                     }
 
                     @Override
@@ -510,9 +558,17 @@ public class LocalMusicFragment extends Fragment {
                 adapter.notifyDataSetChanged();
             }
         }
+        // 读标签收尾后会换一批曲名（详见 finalizeScan 注释），列表若被重建就把字母跳转重新落地
+        applyPendingLetterJump();
         // 2026-11-21：扫描 + 封面抽取全部完成后重写一次缓存（含排序与字母分组，供下次秒开）
-        LocalMusicCache.write(requireContext(), allSongs, sortMode,
-                groupLetters, groupStarts, groupCounts);
+        // 2026-12-15：缓存里的曲目顺序必须与分组同源 —— 以前这里写的是 allSongs（扫描/目录顺序），
+        // 分组却来自已排序的 localSongs，缓存里「顺序与分组对不上」。现在单独排一份再算分组，
+        // 读的时候还会自检（见 LocalMusicCache），旧脏缓存直接作废重排。
+        final List<Song> cacheSongs = new ArrayList<>(allSongs);
+        sortSongsInPlace(cacheSongs, sortMode);
+        final Groups cacheGroups = computeGroups(cacheSongs, sortMode);
+        LocalMusicCache.write(requireContext(), cacheSongs, sortMode,
+                cacheGroups.letters, cacheGroups.starts, cacheGroups.counts);
         scanning = false;
         updateEmptyState();
     }
@@ -637,6 +693,23 @@ public class LocalMusicFragment extends Fragment {
     }
 
     private void openLetterPicker() {
+        clearPendingLetter();
+        // 2026-12-15：分组只依赖「当前已经显示的列表」，不该等扫描 / 读标签收尾。
+        // 之前 groupLetters 只在 finalizeScan → sortAndIndex 里填，缓存首屏已经能看歌时
+        // 点「字母索引」却提示「还没有可跳转的字母」，用户必须等整轮读盘结束才能用。
+        if (localSongs.isEmpty()) {
+            toast("还没有可跳转的字母");
+            return;
+        }
+        if (groupLetters.isEmpty() || groupStarts.length != groupLetters.size()) {
+            // 按当前显示顺序现排 + 现算分组（650 首约百毫秒级，排序键有缓存）：
+            // 缓存首屏 / 扫描途中都能立即用，不必等整轮读标签结束。
+            sortSongsInPlace(localSongs, sortMode);
+            buildLetterGroups();
+            if (adapter != null) {
+                adapter.notifyDataSetChanged();
+            }
+        }
         if (groupLetters.isEmpty()) {
             toast("还没有可跳转的字母");
             return;
@@ -659,15 +732,91 @@ public class LocalMusicFragment extends Fragment {
     public void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode != REQUEST_LETTER_PICKER || resultCode != android.app.Activity.RESULT_OK
-                || data == null || listView == null) {
+                || data == null) {
             return;
         }
-        int target = data.getIntExtra(LetterPickerActivity.EXTRA_RESULT_INDEX, -1);
-        if (target < 0) {
+        // 2026-12-15 重做：结果同时带「字母」与「首曲下标」，**以字母为准**。
+        // 只记下标的话，列表一旦被扫描收尾 / 读标签 / 缓存首屏换过就指到别处；
+        // 并且不再要求 listView 非空 —— 视图被重建时把字母存下来，视图好了再落地。
+        pendingLetter = LetterPickerActivity.resultLetterOf(data);
+        int index = LetterPickerActivity.resultIndexOf(data);
+        pendingLetterFallback = index < 0 ? -1 : index;
+        if (pendingLetter == 0 && pendingLetterFallback < 0) {
             return;
         }
-        // setSelection 会把该行滚到顶部，正好是「跳到这个字母的位置」
-        listView.setSelection(Math.max(0, Math.min(target, localSongs.size() - 1)));
+        applyPendingLetterJump();
+    }
+
+    /** 清掉待落地的字母跳转（用户开始自己操作列表 / 重新打开选择页 / 搜索排序时调用）。 */
+    private void clearPendingLetter() {
+        pendingLetter = 0;
+        pendingLetterFallback = -1;
+    }
+
+    /** 当前排序口径下的全部排序键（与 {@link #computeGroups} 同源）。 */
+    private List<String> groupKeysOf(List<Song> songs) {
+        List<String> keys = new ArrayList<>(songs.size());
+        for (Song song : songs) {
+            keys.add(keyOf(song, sortMode));
+        }
+        return keys;
+    }
+
+    /**
+     * 把「待落地字母」解析成**当前列表**里的下标：优先按字母找（与分组同源），
+     * 字母已不在列表里才退回打开选择页时记下的下标。找不到返回 -1。
+     */
+    private int resolvePendingLetterIndex() {
+        if (pendingLetter != 0) {
+            int byLetter = com.qinghe.music163pro.util.LetterGroups
+                    .indexOfLetter(groupKeysOf(localSongs), pendingLetter);
+            if (byLetter >= 0) {
+                return byLetter;
+            }
+        }
+        if (pendingLetterFallback >= 0 && !localSongs.isEmpty()) {
+            return Math.min(pendingLetterFallback, localSongs.size() - 1);
+        }
+        return -1;
+    }
+
+    /**
+     * 把字母跳转落到列表上。
+     *
+     * <p><b>为什么必须 post 到下一轮消息</b>（2026-12-15 根因）：ListView 在触摸模式下
+     * {@code setSelection()} 并不改选中项，只写 {@code mLayoutMode / mSpecificTop}；
+     * 而紧接着 resume 的 {@code invalidateViews()}（以及任何 {@code notifyDataSetChanged()}）
+     * 会 {@code rememberSyncState()}，把同步位置重新记成「当前第一项」（停在顶部就是 0）。
+     * 下一次布局就按这个 0 走 —— 表现正是「点了 Y 又跳回列表顶部」。
+     * post 之后 resume 回调已跑完、mNeedSync 已置位，再 {@code setSelectionFromTop}
+     * 会把 syncPosition 改写回目标下标；万一布局已先跑过，requestLayout 也会再滚一次。</p>
+     */
+    private void applyPendingLetterJump() {
+        if (pendingLetter == 0 && pendingLetterFallback < 0) {
+            return;
+        }
+        if (listView == null || localSongs.isEmpty()) {
+            return;   // 视图 / 列表还没好：保留待落地字母，等 applySearch / finalizeScan 再调
+        }
+        final int index = resolvePendingLetterIndex();
+        if (index < 0) {
+            return;
+        }
+        com.qinghe.music163pro.util.MusicLog.i("LocalMusic", "字母跳转: letter=" + pendingLetter
+                + " idx=" + index + " size=" + localSongs.size() + " sortMode=" + sortMode);
+        listView.post(() -> {
+            if (listView == null || localSongs.isEmpty()) {
+                return;
+            }
+            // 排队这一瞬间列表可能又被重建过：落到真正执行时再按字母解析一次
+            int idx = resolvePendingLetterIndex();
+            if (idx < 0) {
+                return;
+            }
+            listView.setSelectionFromTop(Math.min(idx, localSongs.size() - 1), 0);
+            com.qinghe.music163pro.util.MusicLog.i("LocalMusic", "字母跳转落地: idx=" + idx
+                    + " firstVisible=" + listView.getFirstVisiblePosition());
+        });
     }
 
     // ==================== 标题栏动作（由宿主 Activity 的按钮转调） ====================
@@ -693,6 +842,7 @@ public class LocalMusicFragment extends Fragment {
                         return;
                     }
                     sortMode = which;
+                    clearPendingLetter();
                     requireContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                             .edit().putInt(PREF_SORT_MODE, sortMode).apply();
                     sortAndIndex();
@@ -840,6 +990,7 @@ public class LocalMusicFragment extends Fragment {
         if (position < 0 || position >= localSongs.size()) {
             return;
         }
+        clearPendingLetter();
         List<Song> playlist = new ArrayList<>(localSongs);
         MusicPlayerManager playerManager = MusicPlayerManager.getInstance();
         playerManager.setPlaylist(playlist, position);
@@ -877,6 +1028,92 @@ public class LocalMusicFragment extends Fragment {
         toast(added > 0
                 ? "已加入下一首播放：" + added + " 首"
                 : "所选歌曲已在下一首播放队列中");
+    }
+
+    /**
+     * 2026-12-16：多选「匹配歌词并缓存」。
+     *
+     * <p>对选中的本地曲目逐首走联网匹配（{@link com.qinghe.music163pro.util.LocalLyricMatcher}），
+     * 匹配成功后把结果（含原文/翻译/音译/逐字）写进应用私有歌词缓存
+     * {@link com.qinghe.music163pro.util.LyricCache}，以后断网也能在歌词页显示。</p>
+     *
+     * <p>串行执行（一次只发一首的搜索 + 取歌词请求），避免一口气打出去几十个请求；
+     * 最后汇总「已缓存 / 未匹配 / 失败」并退出多选。</p>
+     */
+    private void matchLyricsAndCache(List<Integer> positions) {
+        if (positions == null || positions.isEmpty()) {
+            return;
+        }
+        final List<Song> targets = new ArrayList<>();
+        for (int position : positions) {
+            if (position >= 0 && position < localSongs.size()) {
+                targets.add(localSongs.get(position));
+            }
+        }
+        if (targets.isEmpty()) {
+            return;
+        }
+        if (!com.qinghe.music163pro.util.LocalLyricMatcher.isEnabled(requireContext())) {
+            toast("请先在设置里开启「联网匹配歌词」");
+            return;
+        }
+        final Context app = requireContext().getApplicationContext();
+        final String cookie = MusicPlayerManager.getInstance().getCookie();
+        final int[] stats = new int[]{0, 0, 0}; // 已缓存 / 未匹配 / 失败
+        toast("正在匹配歌词（共 " + targets.size() + " 首）…");
+        // 先退出多选：避免匹配跑着的时候用户又点一次同一个动作（重复发请求）
+        if (multiSelect != null) {
+            multiSelect.exitSelectionMode();
+        }
+        matchNextLyric(app, targets, cookie, 0, stats);
+    }
+
+    private void matchNextLyric(final Context app, final List<Song> targets, final String cookie,
+                                final int index, final int[] stats) {
+        if (!isAdded()) {
+            return;
+        }
+        if (index >= targets.size()) {
+            StringBuilder msg = new StringBuilder("歌词匹配完成：已缓存 ")
+                    .append(stats[0]).append(" 首");
+            if (stats[1] > 0) {
+                msg.append("，").append(stats[1]).append(" 首未匹配");
+            }
+            if (stats[2] > 0) {
+                msg.append("，").append(stats[2]).append(" 首失败");
+            }
+            toast(msg.toString());
+            if (multiSelect != null) {
+                multiSelect.exitSelectionMode();
+            }
+            return;
+        }
+        final Song song = targets.get(index);
+        com.qinghe.music163pro.util.LocalLyricMatcher.loadFresh(app, song, cookie,
+                new com.qinghe.music163pro.util.LocalLyricMatcher.Callback() {
+                    @Override
+                    public void onResult(com.qinghe.music163pro.util.LocalLyricMatcher.Result result) {
+                        if (result != null && com.qinghe.music163pro.util.LyricCache.save(app, song,
+                                result.lrc, result.tlyric, result.romalrc, result.yrc)) {
+                            stats[0]++;
+                        } else if (result == null) {
+                            stats[1]++;
+                        } else {
+                            stats[2]++;
+                        }
+                        if (isAdded()) {
+                            matchNextLyric(app, targets, cookie, index + 1, stats);
+                        }
+                    }
+
+                    @Override
+                    public void onError(String message) {
+                        stats[2]++;
+                        if (isAdded()) {
+                            matchNextLyric(app, targets, cookie, index + 1, stats);
+                        }
+                    }
+                });
     }
 
     private void favoriteSelected(List<Integer> positions) {
@@ -955,6 +1192,7 @@ public class LocalMusicFragment extends Fragment {
                         multiSelect.exitSelectionMode();
                     }
                     hiddenPaths.addAll(paths);
+                    clearPendingLetter();
                     localSongs.removeAll(targets);
                     sortAndIndex();
                     if (adapter != null) {
@@ -1022,7 +1260,27 @@ public class LocalMusicFragment extends Fragment {
      * 传空串等于清除搜索、恢复全量。
      */
     private void applySearch(String query) {
+        // 用户主动搜索 / 清除搜索：之前的字母跳转已经作废
+        clearPendingLetter();
         applySearch(query, true);
+    }
+
+    /**
+     * 重建列表但**保住当前位置**：字母跳转后扫描还在跑，onWalkDone 会把 localSongs
+     * 整体替换并 notify —— 不恢复就会跳回第一首。有待落地字母时按字母重新定位（更可靠），
+     * 否则退回「记住当前首个可见项」。
+     */
+    private void applySearchKeepingPosition(String query) {
+        if (pendingLetter != 0 || pendingLetterFallback >= 0) {
+            applySearch(query, true);
+            applyPendingLetterJump();
+            return;
+        }
+        final int keep = listView == null ? -1 : listView.getFirstVisiblePosition();
+        applySearch(query, true);
+        if (keep >= 0 && listView != null && !localSongs.isEmpty()) {
+            listView.setSelectionFromTop(Math.min(keep, localSongs.size() - 1), 0);
+        }
     }
 
     /**

@@ -18,6 +18,7 @@ public final class LyricSettings {
     private static final String KEY_OFFSET_MS = "lyric_offset_ms";
     private static final String KEY_TRANSLATION = "lyrics_translation";
     private static final String KEY_ROMANIZATION = "lyrics_romanization";
+    private static final String KEY_WORD_BY_WORD = "lyrics_word_by_word";
 
     /** 偏移的调节步进：0.5 秒。 */
     public static final int OFFSET_STEP_MS = 500;
@@ -87,6 +88,21 @@ public final class LyricSettings {
         prefs(context).edit().putBoolean(KEY_ROMANIZATION, enabled).apply();
     }
 
+    /**
+     * 逐字歌词（卡拉 OK 式推进）：当前行按演唱进度逐字变亮。
+     *
+     * <p>默认<b>开</b> —— 这是纯观感增强，不增加流量（yrc 与歌词同一个接口返回），
+     * 也不改变任何交互。关掉后退回「整行高亮」的老行为。
+     * AI 语言学习模式下会自动退回整行高亮（词块是 ReplacementSpan，整块替换绘制）。</p>
+     */
+    public static boolean isWordByWordEnabled(Context context) {
+        return prefs(context).getBoolean(KEY_WORD_BY_WORD, true);
+    }
+
+    public static void setWordByWordEnabled(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean(KEY_WORD_BY_WORD, enabled).apply();
+    }
+
     /** 偏移的展示文本，例如 {@code +0.5s} / {@code -1.0s} / {@code 0.0s}。 */
     public static String formatOffset(int offsetMs) {
         return String.format(Locale.US, "%+.1fs", offsetMs / 1000f);
@@ -97,6 +113,7 @@ public final class LyricSettings {
     private static final String KEY_FONT_ORIGINAL = "lyric_font_original";
     private static final String KEY_FONT_ROMANIZATION = "lyric_font_romanization";
     private static final String KEY_FONT_TRANSLATION = "lyric_font_translation";
+    private static final String KEY_BOLD_PERCENT = "lyric_bold_percent";
 
     /** 字号可调范围（sp）。下限保证还能看清，上限避免一行放不下几个字。 */
     public static final int FONT_MIN = 9;
@@ -177,6 +194,34 @@ public final class LyricSettings {
 
     // ==================== 全屏歌词入口（2026-11-22 已移除） ====================
     // 全屏歌词页（LyricsActivity）与「全屏歌词按钮」开关已整体下线。
+
+    // ==================== 歌词字重 ====================
+
+    /**
+     * 歌词字重（相对系统「伪粗体」的百分比）。
+     *
+     * <ul>
+     *   <li><b>0</b> = 不加粗，普通字重；</li>
+     *   <li><b>100</b> = 与系统 {@code setFakeBoldText} 一样粗（描边 = 字高/16），默认值；</li>
+     *   <li><b>150~300</b> = 在系统粗体上继续加厚，笔画多的字会开始糊；</li>
+     * </ul>
+     *
+     * <p>2026-12-13：逐字推进在细笔画上不够明显，先试了 250%、150% 都「糊在一起」，
+     * 改成用户自己调 —— 每个人字号不同，合适的字重也不同，写死一个值总有人觉得不对。</p>
+     */
+    public static final int BOLD_MIN = 0;
+    public static final int BOLD_MAX = 300;
+    public static final int BOLD_DEFAULT = 100;
+
+    public static int getBoldPercent(Context context) {
+        int value = prefs(context).getInt(KEY_BOLD_PERCENT, BOLD_DEFAULT);
+        return Math.max(BOLD_MIN, Math.min(BOLD_MAX, value));
+    }
+
+    public static void setBoldPercent(Context context, int percent) {
+        int clamped = Math.max(BOLD_MIN, Math.min(BOLD_MAX, percent));
+        prefs(context).edit().putInt(KEY_BOLD_PERCENT, clamped).apply();
+    }
 
     private static int getFontSize(Context context, String key, int fallback) {
         int value = prefs(context).getInt(key, fallback);

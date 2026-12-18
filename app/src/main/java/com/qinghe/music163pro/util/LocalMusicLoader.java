@@ -84,6 +84,12 @@ public final class LocalMusicLoader {
 
     /** 在后台线程跑完整流程（调用方负责起线程）。 */
     public void runBlocking() {
+        // 2026-12-12：**必须先加载元信息索引**。
+        // 之前 init() 只有 LocalPlaylistsFragment 调用过，从没进过「本地歌单」的用户
+        // 内存索引一直是空的：缓存首屏拿不到东西、650 首全部当新歌重读标签，
+        // 实测收尾 53 秒 —— 这就是「每次进本地音乐都要扫一遍」的真正原因。
+        LocalMetadataIndex.init(appContext);
+
         final long tStart = SystemClock.elapsedRealtime();
         final List<Song> cachedSongs = readCachedSongs();
         final long tCached = SystemClock.elapsedRealtime();

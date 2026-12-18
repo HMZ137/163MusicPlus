@@ -173,13 +173,14 @@ public abstract class MyPlaylistsPageFragment extends Fragment {
 
     // ── 数据落地 ────────────────────────────────────────────────────────────
 
-    /** 应用一页数据：清空 → 加排行入口 → 按拼音排序 + 建字母分组 → 刷新 → 回写信息行。 */
+    /** 应用一页数据：清空 → 加排行入口 → 钉住「我喜欢的音乐」 → 按拼音排序 + 建字母分组 → 刷新 → 回写信息行。 */
     protected final void applyItems(List<PlaylistInfo> data) {
         items.clear();
         if (data != null) {
             items.addAll(data);
         }
         insertRankEntry();
+        pinLikedEntry();
         sortAndIndex();
         notifyItemsChanged();
         scrollPending();
@@ -206,12 +207,9 @@ public abstract class MyPlaylistsPageFragment extends Fragment {
         return isAdded() && listView != null;
     }
 
-    /** 真实歌单数（排除排行入口行）。 */
+    /** 真实歌单数（排除排行入口行与钉住的「我喜欢的音乐」）。 */
     protected final int realItemCount() {
-        if (items.isEmpty()) {
-            return 0;
-        }
-        return items.size() - (isRankEntry(items.get(0)) ? 1 : 0);
+        return items.size() - pinnedCount();
     }
 
     /** 从详情页 / 排行页返回后刷新入口行的副标题。 */
@@ -259,6 +257,50 @@ public abstract class MyPlaylistsPageFragment extends Fragment {
         }
     }
 
+    /**
+     * 「我喜欢的音乐」也是固定入口：**钉在「听歌排行」正下方**，不按字母排序。
+     *
+     * <p>2026-12-12 需求：它原来混在歌单里按拼音排（「W」段），找起来要翻半屏；
+     * 现在固定第二行。本地歌单页没有这个歌单，找不到就跳过。</p>
+     */
+    protected final boolean isLikedEntry(PlaylistInfo pl) {
+        return pl != null && !isRankEntry(pl) && pl.isLikedPlaylist();
+    }
+
+    /** 钉住的条目（排行入口 + 我喜欢的音乐）：固定在最前，不参与排序 / 字母分组。 */
+    protected final boolean isPinnedEntry(PlaylistInfo pl) {
+        return isRankEntry(pl) || isLikedEntry(pl);
+    }
+
+    /** 已钉住条目的个数 —— 同时是排序与字母分组的起点、真实歌单数的扣减量。 */
+    private int pinnedCount() {
+        int n = 0;
+        for (int i = 0; i < items.size(); i++) {
+            if (!isPinnedEntry(items.get(i))) {
+                break;
+            }
+            n++;
+        }
+        return n;
+    }
+
+    /** 把「我喜欢的音乐」挪到下标 1（紧跟听歌排行）。 */
+    private void pinLikedEntry() {
+        int found = -1;
+        for (int i = 0; i < items.size(); i++) {
+            if (isLikedEntry(items.get(i))) {
+                found = i;
+                break;
+            }
+        }
+        if (found < 0) {
+            return;
+        }
+        PlaylistInfo liked = items.remove(found);
+        int target = (!items.isEmpty() && isRankEntry(items.get(0))) ? 1 : 0;
+        items.add(Math.min(target, items.size()), liked);
+    }
+
     /** 排行入口行：与普通歌单同样式（音符图标 + 主色），文案为「N 首 · 昵称」。 */
     private void bindRankRow(View row, PlaylistInfo pl) {
         ImageView icon = row.findViewById(R.id.iv_playlist_icon);
@@ -283,54 +325,40 @@ public abstract class MyPlaylistsPageFragment extends Fragment {
 
     /**
      * 按歌单名的拼音首字母排序，并建立「首字母 → 第一项下标」分组。
-     * 排行入口固定在首位、不参与排序；同字母内按中文拼音规则比名称。
+     * 钉住的条目（听歌排行 / 我喜欢的音乐）固定在最前、不参与排序；
+     * 同字母内按中文拼音规则比名称。
      */
     private void sortAndIndex() {
-        final Collator collator = Collator.getInstance(Locale.CHINA);
-        final int from = (!items.isEmpty() && isRankEntry(items.get(0))) ? 1 : 0;
+        final int from = pinnedCount();
         if (items.size() - from > 1) {
-            Collections.sort(items.subList(from, items.size()), (left, right) -> {
-                char leftInitial = PinyinUtils.initialOfWord(left.getName());
-                char rightInitial = PinyinUtils.initialOfWord(right.getName());
-                if (leftInitial != rightInitial) {
-                    // '#'（数字 / 符号 / 非汉字）永远排在最后
-                    if (leftInitial == PinyinUtils.OTHER) {
-                        return 1;
-                    }
-                    if (rightInitial == PinyinUtils.OTHER) {
-                        return -1;
-                    }
-                    return Character.compare(leftInitial, rightInitial);
-                }
-                return collator.compare(left.getName(), right.getName());
-            });
+            // 2026-12-15：统一走 ScriptSort.TEXT_ORDER（与下面的字母分组同源）。
+            // 原先是「GB2312 首字母 + Collator(zh)」独立口径，多音字 / 缺拼音的字
+            // 会和分组标签不一致，索引按连续段记的下标就不成立。
+            Collections.sort(items.subList(from, items.size()), (left, right) ->
+                    com.qinghe.music163pro.util.ScriptSort.TEXT_ORDER.compare(
+                            left.getName() == null ? "" : left.getName(),
+                            right.getName() == null ? "" : right.getName()));
         }
         buildLetterGroups();
     }
 
     private void buildLetterGroups() {
-        Map<Character, Integer> firstIndex = new LinkedHashMap<>();
-        Map<Character, Integer> counts = new LinkedHashMap<>();
-        int from = (!items.isEmpty() && isRankEntry(items.get(0))) ? 1 : 0;
+        final int from = pinnedCount();
+        List<String> names = new ArrayList<>(Math.max(0, items.size() - from));
         for (int i = from; i < items.size(); i++) {
-            char initial = PinyinUtils.initialOfWord(items.get(i).getName());
-            if (!firstIndex.containsKey(initial)) {
-                firstIndex.put(initial, i);
-            }
-            Integer count = counts.get(initial);
-            counts.put(initial, count == null ? 1 : count + 1);
+            String name = items.get(i).getName();
+            names.add(name == null ? "" : name);
         }
+        com.qinghe.music163pro.util.LetterGroups groups =
+                com.qinghe.music163pro.util.LetterGroups.fromNames(names);
         groupLetters.clear();
-        groupStarts = new int[firstIndex.size()];
-        groupCounts = new int[firstIndex.size()];
-        int index = 0;
-        for (Map.Entry<Character, Integer> entry : firstIndex.entrySet()) {
-            groupLetters.add(entry.getKey());
-            groupStarts[index] = entry.getValue();
-            Integer count = counts.get(entry.getKey());
-            groupCounts[index] = count == null ? 0 : count;
-            index++;
+        groupLetters.addAll(groups.letters);
+        groupStarts = new int[groups.starts.length];
+        for (int i = 0; i < groups.starts.length; i++) {
+            // LetterGroups 的下标是「钉住条目之后」的相对位置，补回偏移
+            groupStarts[i] = groups.starts[i] + from;
         }
+        groupCounts = groups.counts;
     }
 
     /** 顶栏 ☰ 菜单里的「A-Z 字母索引」：打开独立字母选择页。 */

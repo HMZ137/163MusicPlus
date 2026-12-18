@@ -61,7 +61,6 @@
         <activity android:name=".activity.PlayLinkActivity" android:exported="false" />
         <activity android:name=".activity.LetterPickerActivity" android:exported="false" />
         <activity android:name=".activity.PlaybackStatsActivity" android:exported="false" />
-        <activity android:name=".activity.SettingsActivity" android:exported="false" />
         <activity android:name=".activity.LanguageLearningActivity" android:exported="false" />
         <activity android:name=".activity.ArtistDetailActivity" android:exported="false" />
         <activity android:name=".activity.SimilarActivity" android:exported="false" />
@@ -106,6 +105,8 @@
         <activity android:name=".activity.BilibiliLoginActivity" android:exported="false" />
         <activity android:name=".activity.BilibiliFavoritesActivity" android:exported="false" />
         <activity android:name=".activity.BilibiliHistoryActivity" android:exported="false" />
+        <activity android:name=".activity.MessageCenterActivity" android:exported="false" />
+        <activity android:name=".activity.PrivateChatActivity" android:exported="false" />
         <activity android:name=".activity.BilibiliPlaylistActivity" android:exported="false" />
         <activity android:name=".activity.BilibiliSearchActivity" android:exported="false" />
         <activity android:name=".activity.BilibiliCloudFavoritesActivity" android:exported="false" />

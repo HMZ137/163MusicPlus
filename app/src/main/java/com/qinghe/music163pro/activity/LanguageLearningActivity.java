@@ -1,266 +1,312 @@
 package com.qinghe.music163pro.activity;
 
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
-import android.text.InputType;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
-import android.view.ViewGroup;
-import android.widget.EditText;
+import android.widget.CompoundButton;
 import android.widget.LinearLayout;
+import android.widget.RelativeLayout;
 import android.widget.ScrollView;
-import android.widget.Switch;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import com.qinghe.music163pro.R;
 import com.qinghe.music163pro.util.AiLyricApi;
 import com.qinghe.music163pro.util.AiLyricCache;
 import com.qinghe.music163pro.util.AiLyricSettings;
+import com.qinghe.music163pro.util.M3Ui;
+import com.qinghe.music163pro.util.ThemeManager;
 import com.qinghe.music163pro.util.UiKit;
+import com.qinghe.music163pro.util.UiScale;
 import com.qinghe.music163pro.util.WatchBackButton;
+import com.qinghe.music163pro.util.WatchMenuDialog;
+import com.qinghe.music163pro.util.WatchPopup;
 
 import java.util.Locale;
 
 /**
- * 语言学习模式设置页。
+ * 高级歌词翻译设置页（2026-12-11 按 M3E 重做）。
  *
- * <p>内容：总开关、DeepSeek API Key（混淆存储）、模型名（默认 deepseek-flash，可自行填写）、
- * 测试连接、缓存与用量统计（含清空）、词类配色图例、隐私说明。</p>
+ * <p>版式与原版的差别：</p>
+ * <ul>
+ *   <li>原来每一行都是一张卡片，行间距 4dp 散着铺，长页面看不出分组；
+ *       现在按「翻译服务 / 词类配色 / 缓存与用量 / 说明」四组，每组一张卡片；</li>
+ *   <li>组标题用 12sp 次级色（原来是彩色小标题混在彩色文字里）；</li>
+ *   <li>键值行：左边「名称 + 一句话说明」，右边「当前值」，层级固定，不再每行三种字号乱跳；</li>
+ *   <li>词类配色改成两列网格，8 项从 8 行压缩到 4 行，一屏就能看到。</li>
+ * </ul>
+ *
+ * <p>功能新增：<b>自定义 OpenAI 兼容服务</b>（接口地址 / Key / 模型 / 流式开关），
+ * 详见 {@link AiLyricSettings} 与 {@link AiLyricApi}。</p>
  */
 public class LanguageLearningActivity extends BaseWatchActivity {
 
-    private android.widget.CompoundButton switchEnabled;
+    private CompoundButton switchEnabled;
+    private CompoundButton switchStream;
+    private TextView tvProviderValue;
     private TextView tvKeyValue;
     private TextView tvModelValue;
+    private TextView tvBaseValue;
     private TextView tvStatsValue;
     private TextView tvTestState;
+    private LinearLayout baseRow;
 
-    // 2026-12-07 M3E：颜色跟随主题
     private int onSurface;
+    private int onSurfaceVariant;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-
-        onSurface = com.qinghe.music163pro.util.ThemeManager.onSurface(this);
+        onSurface = ThemeManager.onSurface(this);
+        onSurfaceVariant = ThemeManager.onSurfaceVariant(this);
 
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(com.qinghe.music163pro.util.UiKit.COLOR_BG_SURFACE);
+        scroll.setBackgroundColor(UiKit.COLOR_BG_SURFACE);
         scroll.setFillViewport(true);
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(px(8), px(6), px(8), px(14));
+        root.setPadding(M3Ui.px(this, 12), 0, M3Ui.px(this, 12), M3Ui.px(this, 24));
         scroll.addView(root);
         setContentView(scroll);
 
-        // 标题栏（给浮动返回按钮留占位）
-        android.widget.RelativeLayout titleBar = new android.widget.RelativeLayout(this);
+        addTitleBar(root);
+
+        // ── 翻译服务 ──
+        LinearLayout serviceCard = M3Ui.section(root, "翻译服务");
+        serviceCard.setPadding(M3Ui.px(this, 6), M3Ui.px(this, 4),
+                M3Ui.px(this, 6), M3Ui.px(this, 4));
+
+        serviceCard.addView(buildSwitchRow("高级歌词翻译", "歌词按词性着色；没有翻译的歌交给 AI",
+                AiLyricSettings.isEnabled(this), (btn, checked) -> {
+                    if (!checked) {
+                        AiLyricSettings.setEnabled(this, false);
+                        toast("已关闭高级歌词翻译（歌词页「AI」按钮仍可单次激活）");
+                        return;
+                    }
+                    if (!AiLyricSettings.hasApiKey(this)) {
+                        btn.setChecked(false);
+                        toast(AiLyricSettings.isCustomProvider(this)
+                                ? "请先填写自定义服务的 API Key" : "请先填写 DeepSeek API Key");
+                        showKeyDialog();
+                        return;
+                    }
+                    AiLyricSettings.setEnabled(this, true);
+                    toast("已开启高级歌词翻译");
+                }));
+
+        tvProviderValue = addValueRow(serviceCard, "服务来源",
+                "官方 Key 或中转站 / 自建服务都在这儿切", this::showProviderMenu);
+
+        tvKeyValue = addValueRow(serviceCard, "API Key", "混淆保存在本机（非明文）",
+                this::showKeyDialog);
+
+        tvModelValue = addValueRow(serviceCard, "模型", null, this::showModelDialog);
+
+        baseRow = addValueRowContainer(serviceCard, "接口地址",
+                "中转站或自建服务，如 https://xxx.com/v1", this::showBaseDialog);
+        tvBaseValue = (TextView) baseRow.getTag();
+
+        serviceCard.addView(buildSwitchRow("流式输出", "边生成边返回；不支持的服务自动回退",
+                AiLyricSettings.isStreamEnabled(this), (btn, checked) ->
+                        AiLyricSettings.setStreamEnabled(this, checked)));
+
+        tvTestState = addValueRow(serviceCard, "测试连接",
+                "发一条最小请求，验证地址 / Key / 模型", this::runTest);
+
+        // ── 词类配色 ──
+        LinearLayout legendCard = M3Ui.section(root, "词类配色");
+        addLegendGrid(legendCard);
+
+        // ── 缓存与用量 ──
+        LinearLayout cacheCard = M3Ui.section(root, "缓存与用量");
+        tvStatsValue = addValueRow(cacheCard, "已分析",
+                "同一首歌只分析一次，缓存在 /sdcard/163MusicPlus/ai_lyrics",
+                this::showCacheMenu);
+
+        // ── 说明 ──
+        LinearLayout noteCard = M3Ui.section(root, "说明");
+        M3Ui.body(noteCard, "开启后，分析某首歌时会把它的歌词、歌名、歌手、专辑发送到"
+                + "你选择的服务；结果缓存在手表上，同一首歌不会重复消耗 token。"
+                + "关闭总开关后，歌词页右上角的「AI」按钮仍可对当前这首歌单次激活。");
+
+        refreshValues();
+    }
+
+    private void addTitleBar(LinearLayout root) {
+        RelativeLayout titleBar = new RelativeLayout(this);
         titleBar.setLayoutParams(new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        com.qinghe.music163pro.util.WatchBackButton.applyTitleBarInset(this, titleBar);
+        WatchBackButton.applyTitleBarInset(this, titleBar);
+
         TextView title = new TextView(this);
         title.setText("高级歌词翻译");
         title.setTextColor(onSurface);
-        // 2026-11-28：标题字号与全站统一（@dimen/watch_title_text_size = 16sp）
-        title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,
+        title.setTextSize(TypedValue.COMPLEX_UNIT_PX,
                 getResources().getDimensionPixelSize(R.dimen.watch_title_text_size));
         title.setTypeface(null, android.graphics.Typeface.BOLD);
         title.setGravity(Gravity.CENTER);
-        android.widget.RelativeLayout.LayoutParams titleParams =
-                new android.widget.RelativeLayout.LayoutParams(
-                        android.widget.RelativeLayout.LayoutParams.MATCH_PARENT,
-                        android.widget.RelativeLayout.LayoutParams.WRAP_CONTENT);
-titleParams.addRule(android.widget.RelativeLayout.ALIGN_PARENT_START);
-        titleParams.addRule(android.widget.RelativeLayout.CENTER_VERTICAL);
-        title.setLayoutParams(titleParams);
+        RelativeLayout.LayoutParams lp = new RelativeLayout.LayoutParams(
+                RelativeLayout.LayoutParams.MATCH_PARENT,
+                RelativeLayout.LayoutParams.WRAP_CONTENT);
+        lp.addRule(RelativeLayout.CENTER_VERTICAL);
+        title.setLayoutParams(lp);
         titleBar.addView(title);
         root.addView(titleBar);
 
-        // ── 总开关 ──
-        LinearLayout switchRow = cardRow();
-        LinearLayout switchText = textColumn();
-        switchText.addView(label("高级歌词翻译"));
-        switchText.addView(hint("歌词按词性着色；没有翻译的歌交给 AI 翻译"));
-        switchRow.addView(switchText);
-        // 2026-11-28 M3E：系统 Switch 换成 Material 3 的 MaterialSwitch
-        // （M3 主题下 textOn/textOff 必须显式给空串，否则 onMeasure 里 NPE）
-        com.google.android.material.materialswitch.MaterialSwitch m3Switch =
-                new com.google.android.material.materialswitch.MaterialSwitch(this);
-        m3Switch.setTextOn("");
-        m3Switch.setTextOff("");
-        switchEnabled = m3Switch;
-        // 2026-11-21：系统 Switch 的尺寸由 density 决定，不吃 px() 里的 UiScale 系数，
-        // 界面缩放调大后它不会跟着变，看着比旁边文字小一圈。这里按同一系数缩放补偿。
-        float switchScale = com.qinghe.music163pro.util.UiScale.getScale(this);
-        switchEnabled.setScaleX(switchScale);
-        switchEnabled.setScaleY(switchScale);
-        switchEnabled.setChecked(AiLyricSettings.isEnabled(this));
-        switchEnabled.setOnCheckedChangeListener((btn, checked) -> {
-            if (!checked) {
-                AiLyricSettings.setEnabled(this, false);
-                toast("已关闭高级歌词翻译（歌词页仍可用「AI」按钮单次激活）");
-                return;
-            }
-            if (!AiLyricSettings.hasApiKey(this)) {
-                btn.setChecked(false);
-                toast("请先填写 DeepSeek API Key");
-                showKeyDialog();
-                return;
-            }
-            AiLyricSettings.setEnabled(this, true);
-            toast("已开启高级歌词翻译");
-        });
-        switchRow.addView(switchEnabled);
-        root.addView(switchRow);
-
-        // ── API Key ──
-        LinearLayout keyRow = cardRow();
-        LinearLayout keyText = textColumn();
-        keyText.addView(label("DeepSeek API Key"));
-        keyText.addView(hint("混淆保存在本机（非明文）"));
-        keyRow.addView(keyText);
-        tvKeyValue = valueText(AiLyricSettings.maskedApiKey(this));
-        keyRow.addView(tvKeyValue);
-        keyRow.setOnClickListener(v -> showKeyDialog());
-        root.addView(keyRow);
-
-        // ── 模型 ──
-        LinearLayout modelRow = cardRow();
-        LinearLayout modelText = textColumn();
-        modelText.addView(label("模型"));
-        modelText.addView(hint("默认 deepseek-flash，可自行填写其它模型名"));
-        modelRow.addView(modelText);
-        tvModelValue = valueText(AiLyricSettings.getModel(this));
-        modelRow.addView(tvModelValue);
-        modelRow.setOnClickListener(v -> showModelDialog());
-        root.addView(modelRow);
-
-        // ── 测试连接 ──
-        LinearLayout testRow = cardRow();
-        LinearLayout testText = textColumn();
-        testText.addView(label("测试连接"));
-        testText.addView(hint("发一条最小请求，验证 Key / 模型 / 网络"));
-        testRow.addView(testText);
-        tvTestState = valueText("未测试");
-        testRow.addView(tvTestState);
-        testRow.setOnClickListener(v -> runTest());
-        root.addView(testRow);
-
-        // ── 缓存与用量 ──
-        LinearLayout statsRow = cardRow();
-        LinearLayout statsText = textColumn();
-        statsText.addView(label("缓存与用量"));
-        statsText.addView(hint("同一首歌只分析一次；缓存放在 /sdcard/163MusicPlus/ai_lyrics"));
-        statsRow.addView(statsText);
-        tvStatsValue = valueText("");
-        statsRow.addView(tvStatsValue);
-        statsRow.setOnClickListener(v -> showCacheMenu());
-        root.addView(statsRow);
-
-        // ── 词类配色图例 ──
-        root.addView(sectionTitle("词类配色"));
-        addLegend(root, "代词", 0xFF4C9AFF);
-        addLegend(root, "动词", 0xFFFF6B6B);
-        addLegend(root, "名词", 0xFF37C978);
-        addLegend(root, "形容词", 0xFFB57BFF);
-        addLegend(root, "副词", 0xFF2FD3C9);
-        addLegend(root, "介词 / 连词", 0xFFFFC145);
-        addLegend(root, "短语 / 习语", 0xFFE0A33E);
-        addLegend(root, "其它（助词 / 语气词等）", 0xFF8C9BB5);
-
-        root.addView(sectionTitle("说明"));
-        TextView note = hint("开启后，分析某首歌时会把它的歌词、歌名、歌手、专辑发送到 DeepSeek 服务器；"
-                + "结果缓存在手表上，同一首歌不会重复消耗 token。关闭本开关后，歌词页右上角的「AI」按钮"
-                + "仍可对当前这首歌单次激活。");
-        note.setPadding(px(10), 0, px(10), px(6));
-        root.addView(note);
+        // 浮动返回按钮底边低于标题行，补一段空隙，避免压住第一组标题
+        View gap = new View(this);
+        gap.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, M3Ui.px(this, 28)));
+        root.addView(gap);
     }
 
-    // ==================== 行 / 文本构件 ====================
+    // ==================== 行构件 ====================
 
-    private LinearLayout cardRow() {
+    /** 开关行：左「标题 + 说明」，右 MaterialSwitch。 */
+    private LinearLayout buildSwitchRow(String title, String hint, boolean checked,
+                                        CompoundButton.OnCheckedChangeListener listener) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setBackgroundResource(R.drawable.bg_card_tile);
-        row.setClickable(true);
-        row.setFocusable(true);
-        row.setMinimumHeight(px(48));
-        row.setPadding(px(12), px(8), px(12), px(8));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(0, px(2), 0, px(2));
-        row.setLayoutParams(lp);
+        row.setPadding(M3Ui.px(this, 6), M3Ui.px(this, 6),
+                M3Ui.px(this, 6), M3Ui.px(this, 6));
+
+        row.addView(buildTextColumn(title, hint));
+
+        com.google.android.material.materialswitch.MaterialSwitch btn =
+                new com.google.android.material.materialswitch.MaterialSwitch(this);
+        btn.setTextOn("");
+        btn.setTextOff("");
+        btn.setChecked(checked);
+        btn.setOnCheckedChangeListener(listener);
+        // 界面缩放补偿，但设上限：放大系数很大会让开关比整行文字还抢眼
+        float scale = Math.min(UiScale.getScale(this), 1.15f);
+        btn.setScaleX(scale);
+        btn.setScaleY(scale);
+        row.addView(btn);
+
+        if ("高级歌词翻译".equals(title)) {
+            switchEnabled = btn;
+        } else {
+            switchStream = btn;
+        }
         return row;
     }
 
-    private LinearLayout textColumn() {
-        LinearLayout col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
-        col.setLayoutParams(new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        return col;
+    /** 键值行：左「标题 + 说明」，右值（次级→主色），整行可点。 */
+    private TextView addValueRow(LinearLayout card, String title, String hint, Runnable onClick) {
+        LinearLayout container = addValueRowContainer(card, title, hint, onClick);
+        return (TextView) container.getTag();
     }
 
-    private TextView label(String text) {
-        TextView tv = new TextView(this);
-        tv.setText(text);
-        tv.setTextColor(onSurface);
-        tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, px(14));
-        return tv;
-    }
-
-    private TextView hint(String text) {
-        TextView tv = new TextView(this);
-        tv.setText(text);
-        tv.setTextColor(0x8AFFFFFF);
-        tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, px(11));
-        return tv;
-    }
-
-    private TextView valueText(String text) {
-        TextView tv = new TextView(this);
-        tv.setText(text);
-        tv.setTextColor(com.qinghe.music163pro.util.ThemeManager.accentColor(this));
-        tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, px(11));
-        tv.setGravity(Gravity.END);
-        tv.setMaxLines(2);
-        return tv;
-    }
-
-    private TextView sectionTitle(String text) {
-        TextView tv = new TextView(this);
-        tv.setText(text);
-        tv.setTextColor(0x80FFFFFF);
-        tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, px(12));
-        tv.setPadding(px(12), px(12), px(12), px(4));
-        return tv;
-    }
-
-    private void addLegend(LinearLayout root, String name, int color) {
+    private LinearLayout addValueRowContainer(LinearLayout card, String title, String hint,
+                                              Runnable onClick) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(px(16), px(3), px(16), px(3));
+        row.setBackgroundResource(R.drawable.bg_row_transparent_ripple);
+        row.setClickable(true);
+        row.setFocusable(true);
+        row.setPadding(M3Ui.px(this, 6), M3Ui.px(this, 6),
+                M3Ui.px(this, 6), M3Ui.px(this, 6));
+
+        row.addView(buildTextColumn(title, hint));
+
+        TextView value = new TextView(this);
+        value.setTextColor(ThemeManager.accentColor(this));
+        value.setTextSize(TypedValue.COMPLEX_UNIT_PX, M3Ui.px(this, 13));
+        value.setGravity(Gravity.END);
+        // 接口地址这类长值不能撑破卡片：限制宽度、最多两行、中间省略
+        value.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.42f));
+        value.setMaxLines(2);
+        value.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.setMarginStart(M3Ui.px(this, 8));
+        value.setLayoutParams(lp);
+        row.addView(value);
+        row.setTag(value);
+
+        if (onClick != null) {
+            row.setOnClickListener(v -> onClick.run());
+        }
+        card.addView(row);
+        return row;
+    }
+
+    private LinearLayout buildTextColumn(String title, String hint) {
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.setLayoutParams(new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView tvTitle = new TextView(this);
+        tvTitle.setText(title);
+        tvTitle.setTextColor(onSurface);
+        tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_PX, M3Ui.px(this, 16));
+        column.addView(tvTitle);
+
+        if (hint != null && !hint.isEmpty()) {
+            TextView tvHint = new TextView(this);
+            tvHint.setText(hint);
+            tvHint.setTextColor(onSurfaceVariant);
+            tvHint.setTextSize(TypedValue.COMPLEX_UNIT_PX, M3Ui.px(this, 12));
+            column.addView(tvHint);
+        }
+        return column;
+    }
+
+    /** 词类配色两列网格：8 项压成 4 行。 */
+    private void addLegendGrid(LinearLayout card) {
+        String[][] items = {
+                {"代词", "0xFF4C9AFF"}, {"动词", "0xFFFF6B6B"},
+                {"名词", "0xFF37C978"}, {"形容词", "0xFFB57BFF"},
+                {"副词", "0xFF2FD3C9"}, {"介词 / 连词", "0xFFFFC145"},
+                {"短语 / 习语", "0xFFE0A33E"}, {"其它", "0xFF8C9BB5"},
+        };
+        for (int i = 0; i < items.length; i += 2) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setPadding(0, M3Ui.px(this, 2), 0, M3Ui.px(this, 2));
+            row.addView(buildLegendCell(items[i][0], items[i][1]));
+            if (i + 1 < items.length) {
+                row.addView(buildLegendCell(items[i + 1][0], items[i + 1][1]));
+            }
+            card.addView(row);
+        }
+    }
+
+    private LinearLayout buildLegendCell(String name, String colorHex) {
+        LinearLayout cell = new LinearLayout(this);
+        cell.setOrientation(LinearLayout.HORIZONTAL);
+        cell.setGravity(Gravity.CENTER_VERTICAL);
+        cell.setPadding(M3Ui.px(this, 4), M3Ui.px(this, 3),
+                M3Ui.px(this, 4), M3Ui.px(this, 3));
+        cell.setLayoutParams(new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         View swatch = new View(this);
-        android.graphics.drawable.GradientDrawable bg =
-                new android.graphics.drawable.GradientDrawable();
-        bg.setColor(color);
-        bg.setCornerRadius(UiKit.dp(this, 3));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor((int) Long.parseLong(colorHex.substring(2), 16));
+        bg.setCornerRadius(M3Ui.px(this, 3));
         swatch.setBackground(bg);
-        LinearLayout.LayoutParams swatchLp = new LinearLayout.LayoutParams(px(18), px(12));
-        swatchLp.setMarginEnd(px(10));
-        row.addView(swatch, swatchLp);
+        LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(
+                M3Ui.px(this, 14), M3Ui.px(this, 10));
+        swLp.setMarginEnd(M3Ui.px(this, 6));
+        cell.addView(swatch, swLp);
 
         TextView tv = new TextView(this);
         tv.setText(name);
-        tv.setTextColor(0xCCFFFFFF);
-        tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, px(12));
-        row.addView(tv);
-        root.addView(row);
+        tv.setTextColor(onSurfaceVariant);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, M3Ui.px(this, 12));
+        tv.setSingleLine(true);
+        cell.addView(tv);
+        return cell;
     }
 
-    // ==================== 交互 ====================
+    // ==================== 状态刷新 ====================
 
     @Override
     protected void onResume() {
@@ -269,36 +315,62 @@ titleParams.addRule(android.widget.RelativeLayout.ALIGN_PARENT_START);
     }
 
     private void refreshValues() {
+        boolean custom = AiLyricSettings.isCustomProvider(this);
+        if (switchEnabled != null) {
+            switchEnabled.setChecked(AiLyricSettings.isEnabled(this));
+        }
+        if (switchStream != null) {
+            switchStream.setChecked(AiLyricSettings.isStreamEnabled(this));
+        }
+        if (tvProviderValue != null) {
+            tvProviderValue.setText(custom ? "自定义" : "DeepSeek");
+        }
         if (tvKeyValue != null) {
-            tvKeyValue.setText(AiLyricSettings.maskedApiKey(this));
+            tvKeyValue.setText(AiLyricSettings.maskedActiveApiKey(this));
         }
         if (tvModelValue != null) {
-            tvModelValue.setText(AiLyricSettings.getModel(this));
+            tvModelValue.setText(AiLyricSettings.getActiveModel(this));
+        }
+        if (baseRow != null && tvBaseValue != null) {
+            baseRow.setVisibility(custom ? View.VISIBLE : View.GONE);
+            tvBaseValue.setText(AiLyricSettings.getCustomBase(this));
         }
         if (tvStatsValue != null) {
             tvStatsValue.setText(String.format(Locale.CHINA, "%d 首 · %s\n累计 %d 次 / %d tokens",
                     AiLyricCache.countSongs(), AiLyricCache.sizeText(),
                     AiLyricSettings.getTotalRequests(this), AiLyricSettings.getTotalTokens(this)));
         }
-        if (switchEnabled != null) {
-            switchEnabled.setChecked(AiLyricSettings.isEnabled(this));
-        }
+    }
+
+    // ==================== 交互 ====================
+
+    private void showProviderMenu() {
+        final String[] labels = {"DeepSeek 官方", "自定义（OpenAI 兼容）"};
+        boolean custom = AiLyricSettings.isCustomProvider(this);
+        WatchMenuDialog.show(this, "翻译服务" + (custom ? "（当前：自定义）" : "（当前：DeepSeek）"),
+                labels, which -> {
+                    if (which == 0) {
+                        AiLyricSettings.setProvider(this, AiLyricSettings.PROVIDER_DEEPSEEK);
+                    } else if (which == 1) {
+                        AiLyricSettings.setProvider(this, AiLyricSettings.PROVIDER_CUSTOM);
+                    }
+                    refreshValues();
+                });
     }
 
     private void showKeyDialog() {
-        // P5：统一浮窗；3 个按钮（保存 / 清空 / 取消）竖排，输入栏带 ×
-        com.qinghe.music163pro.util.WatchPopup popup =
-                com.qinghe.music163pro.util.WatchPopup.create(this)
-                        .title("DeepSeek API Key")
-                        .description("仅保存在本机（混淆存储）")
-                        .input("sk-…", AiLyricSettings.getApiKey(this));
+        boolean custom = AiLyricSettings.isCustomProvider(this);
+        WatchPopup popup = WatchPopup.create(this)
+                .title((custom ? "自定义服务" : "DeepSeek") + " API Key")
+                .description("仅保存在本机（混淆存储）")
+                .input("sk-…", AiLyricSettings.getActiveApiKey(this));
         popup.cancelButton();
-        popup.button("清空", com.qinghe.music163pro.util.WatchPopup.STYLE_SECONDARY, () -> {
-            AiLyricSettings.setApiKey(this, "");
+        popup.button("清空", WatchPopup.STYLE_SECONDARY, () -> {
+            AiLyricSettings.setActiveApiKey(this, "");
             refreshValues();
         });
         popup.primaryButton("保存", text -> {
-            AiLyricSettings.setApiKey(this, text == null ? "" : text);
+            AiLyricSettings.setActiveApiKey(this, text == null ? "" : text);
             refreshValues();
             toast("已保存（混淆存储）");
         });
@@ -306,19 +378,37 @@ titleParams.addRule(android.widget.RelativeLayout.ALIGN_PARENT_START);
     }
 
     private void showModelDialog() {
-        // P5：统一浮窗；3 个按钮（保存 / 恢复默认 / 取消）竖排，输入栏带 ×
-        com.qinghe.music163pro.util.WatchPopup popup =
-                com.qinghe.music163pro.util.WatchPopup.create(this)
-                        .title("模型名")
-                        .description("默认：" + AiLyricSettings.DEFAULT_MODEL)
-                        .input(AiLyricSettings.DEFAULT_MODEL, AiLyricSettings.getModel(this));
+        boolean custom = AiLyricSettings.isCustomProvider(this);
+        final String def = custom ? AiLyricSettings.DEFAULT_CUSTOM_MODEL
+                : AiLyricSettings.DEFAULT_MODEL;
+        WatchPopup popup = WatchPopup.create(this)
+                .title("模型名")
+                .description("默认：" + def)
+                .input(def, AiLyricSettings.getActiveModel(this));
         popup.cancelButton();
-        popup.button("恢复默认", com.qinghe.music163pro.util.WatchPopup.STYLE_SECONDARY, () -> {
-            AiLyricSettings.setModel(this, AiLyricSettings.DEFAULT_MODEL);
+        popup.button("恢复默认", WatchPopup.STYLE_SECONDARY, () -> {
+            AiLyricSettings.setActiveModel(this, def);
             refreshValues();
         });
         popup.primaryButton("保存", text -> {
-            AiLyricSettings.setModel(this, text == null ? "" : text);
+            AiLyricSettings.setActiveModel(this, text == null ? "" : text);
+            refreshValues();
+        });
+        popup.show();
+    }
+
+    private void showBaseDialog() {
+        WatchPopup popup = WatchPopup.create(this)
+                .title("接口地址")
+                .description("填 https://host/v1 即可；已带 /chat/completions 也可")
+                .input(AiLyricSettings.DEFAULT_CUSTOM_BASE, AiLyricSettings.getCustomBase(this));
+        popup.cancelButton();
+        popup.button("恢复默认", WatchPopup.STYLE_SECONDARY, () -> {
+            AiLyricSettings.setCustomBase(this, AiLyricSettings.DEFAULT_CUSTOM_BASE);
+            refreshValues();
+        });
+        popup.primaryButton("保存", text -> {
+            AiLyricSettings.setCustomBase(this, text == null ? "" : text);
             refreshValues();
         });
         popup.show();
@@ -326,7 +416,8 @@ titleParams.addRule(android.widget.RelativeLayout.ALIGN_PARENT_START);
 
     private void runTest() {
         if (!AiLyricSettings.hasApiKey(this)) {
-            toast("请先填写 API Key");
+            toast(AiLyricSettings.isCustomProvider(this)
+                    ? "请先填写自定义服务的 API Key" : "请先填写 API Key");
             return;
         }
         tvTestState.setText("测试中…");
@@ -334,7 +425,7 @@ titleParams.addRule(android.widget.RelativeLayout.ALIGN_PARENT_START);
             @Override
             public void onResult(AiLyricApi.Reply reply) {
                 tvTestState.setText("连接正常");
-                toast("连接正常（模型：" + AiLyricSettings.getModel(LanguageLearningActivity.this) + "）");
+                toast("连接正常（" + AiLyricSettings.getActiveModel(LanguageLearningActivity.this) + "）");
                 refreshValues();
             }
 
@@ -344,21 +435,28 @@ titleParams.addRule(android.widget.RelativeLayout.ALIGN_PARENT_START);
                 toast("测试失败：" + message);
                 refreshValues();
             }
+
+            @Override
+            public void onDelta(String accumulated) {
+                // 流式：露出「已经回来多少字」，证明是真流式而不是等最后一次性返回
+                tvTestState.setText("接收中 " + accumulated.length() + " 字");
+            }
         });
     }
 
     private void showCacheMenu() {
-        com.qinghe.music163pro.util.WatchMenuDialog.show(this,
+        WatchMenuDialog.show(this,
                 "缓存与用量（" + AiLyricCache.countSongs() + " 首 · " + AiLyricCache.sizeText() + "）",
                 new String[]{"清空 AI 歌词缓存", "重置用量统计"}, which -> {
                     if (which == 0) {
-                        com.qinghe.music163pro.util.WatchConfirmDialog.show(this, "清空缓存",
-                                "将删除 /sdcard/163MusicPlus/ai_lyrics 下的全部分析结果，下次打开需要重新消耗 token。",
-                                () -> {
+                        WatchPopup.confirm(this, "清空缓存",
+                                "将删除 /sdcard/163MusicPlus/ai_lyrics 下的全部分析结果，"
+                                        + "下次打开需要重新消耗 token。",
+                                "清空", true, () -> {
                                     AiLyricCache.clearAll();
                                     refreshValues();
                                     toast("缓存已清空");
-                                }, null);
+                                });
                     } else {
                         AiLyricSettings.resetUsage(this);
                         refreshValues();
@@ -368,6 +466,6 @@ titleParams.addRule(android.widget.RelativeLayout.ALIGN_PARENT_START);
     }
 
     private void toast(String msg) {
-        com.qinghe.music163pro.util.UiKit.toast(this, msg);
+        UiKit.toast(this, msg);
     }
 }

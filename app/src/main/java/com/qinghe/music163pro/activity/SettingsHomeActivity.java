@@ -47,7 +47,12 @@ public class SettingsHomeActivity extends BaseWatchActivity {
                 R.drawable.ic_music_note, v -> open("playback")));
         root.addView(category("交互与浮层", "返回手势、歌词",
                 R.drawable.ic_tune, v -> open("interaction")));
-        root.addView(category("数据与工具", "缓存、导出、更多页",
+        // 2026-12-12：本地文件相关设置升为一级分类。此前它只能从「工具与更新 → 其它工具 →
+        // 老 MD2 设置页」绕进去（四级路径），实际是本页最常用的一组。
+        root.addView(category("本地音乐", "扫描范围、响度平衡、整理",
+                R.drawable.ic_local_music, v ->
+                        startActivity(new android.content.Intent(this, LocalMusicSettingsActivity.class))));
+        root.addView(category("工具与更新", "字母跳转、缓存、导出",
                 R.drawable.ic_insert_drive_file, v -> open("data")));
         root.addView(category("关于", "更新、帮助、开源",
                 R.drawable.ic_info, v -> open("about")));
