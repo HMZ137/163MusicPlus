@@ -62,6 +62,8 @@ public class LanTransferActivity extends BaseWatchActivity {
     private TextView tvCount;
     private TextView tvLast;
     private MaterialButton btnToggle;
+    /** 2026-12-19：页面滚动容器 —— 每秒刷新时保住滚动位置（修「往下滚回顶部」）。 */
+    private ScrollView scrollView;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private boolean refreshing;
@@ -76,8 +78,11 @@ public class LanTransferActivity extends BaseWatchActivity {
         LocalLibraryCache.init(this);
 
         ScrollView scroll = new ScrollView(this);
+        scrollView = scroll;
         scroll.setBackgroundColor(UiKit.COLOR_BG_SURFACE);
         scroll.setFillViewport(true);
+        // 2026-12-19：子项（tvUrl 是可选中文本、按钮可聚焦）抢焦点会让 ScrollView 自动滚回顶部
+        scroll.setDescendantFocusability(android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -259,30 +264,51 @@ public class LanTransferActivity extends BaseWatchActivity {
                 Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
     }
 
+    /** 只在文本真的变化时 setText —— 每秒刷新不重复触发布局（之前每秒 6 次 setText 会把滚动顶回去）。 */
+    private static void setIfChanged(TextView tv, String text) {
+        if (tv == null || text == null) {
+            return;
+        }
+        CharSequence cur = tv.getText();
+        if (cur != null && text.equals(cur.toString())) {
+            return;
+        }
+        tv.setText(text);
+    }
+
     private void refresh() {
+        // 2026-12-19：记录刷新前的滚动位置，刷新后若被顶回去就恢复（修「往下滚回顶部」）
+        final int keepY = scrollView == null ? -1 : scrollView.getScrollY();
         LanTransferServer server = LanTransferService.getServer();
         boolean on = server != null && server.isRunning();
         if (on) {
-            tvState.setText("运行中");
+            setIfChanged(tvState, "运行中");
             tvState.setTextColor(COLOR_ONLINE);
             String ip = LanTransferServer.getLanAddress(this);
             boolean hasIp = ip != null && !ip.isEmpty();
-            tvUrl.setText(hasIp ? "http://" + ip + ":" + server.getPort() : "未获取到局域网 IP");
-            tvUrlHint.setText(hasIp ? "在电脑浏览器打开上面这个地址" : "请确认手表已连上 Wi-Fi");
+            setIfChanged(tvUrl, hasIp ? "http://" + ip + ":" + server.getPort() : "未获取到局域网 IP");
+            setIfChanged(tvUrlHint, hasIp ? "在电脑浏览器打开上面这个地址" : "请确认手表已连上 Wi-Fi");
             int count = server.getUploadedCount();
-            tvCount.setText(count + " 个文件");
-            tvLast.setText(count > 0
+            setIfChanged(tvCount, count + " 个文件");
+            setIfChanged(tvLast, count > 0
                     ? "最近：" + server.getLastFileName()
                     : "还没有收到文件，传一个试试");
-            btnToggle.setText("停止");
+            setIfChanged(btnToggle, "停止");
         } else {
-            tvState.setText("已停止");
+            setIfChanged(tvState, "已停止");
             tvState.setTextColor(onSurfaceVariant);
-            tvUrl.setText("—");
-            tvUrlHint.setText("点下面的「开始」启动临时 HTTP 服务");
-            tvCount.setText("0 个文件");
-            tvLast.setText("服务没开，浏览器打不开手表上的地址");
-            btnToggle.setText("开始");
+            setIfChanged(tvUrl, "—");
+            setIfChanged(tvUrlHint, "点下面的「开始」启动临时 HTTP 服务");
+            setIfChanged(tvCount, "0 个文件");
+            setIfChanged(tvLast, "服务没开，浏览器打不开手表上的地址");
+            setIfChanged(btnToggle, "开始");
+        }
+        if (scrollView != null && keepY > 0) {
+            scrollView.post(() -> {
+                if (scrollView != null && scrollView.getScrollY() < keepY - 60) {
+                    scrollView.scrollTo(0, keepY);
+                }
+            });
         }
     }
 
