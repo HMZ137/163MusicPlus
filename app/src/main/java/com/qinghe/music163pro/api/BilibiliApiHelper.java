@@ -207,9 +207,12 @@ public class BilibiliApiHelper {
                                          AudioStreamCallback callback) {
         executor.execute(() -> {
             try {
+                // 2026-12-19：不能带 platform=html5 —— 带 html5 时 B 站只返回 durl（360P 的 mp4，
+                // H.264 视频 + AAC 混流），ExoPlayer 会把视频轨也一起解码，CPU 暴涨（实测本进程
+                // 75%~110%）。不带 html5（默认 pc）才会返回 dash.audio 纯音频轨，只解码音频。
                 String url = "https://api.bilibili.com/x/player/playurl?bvid=" + bvid
                         + "&cid=" + cid
-                        + "&fnval=16&fnver=0&fourk=0&platform=html5&high_quality=1";
+                        + "&fnval=16&fnver=0&fourk=0&high_quality=1";
                 String response = httpGet(url, cookie);
                 JSONObject json = new JSONObject(response);
 
@@ -866,9 +869,18 @@ public class BilibiliApiHelper {
         }
     }
 
+    /**
+     * 在 dash.audio 里选音轨（2026-12-19 调整）。
+     *
+     * <p>优先 AAC-LC（{@code mp4a.40.2}）里带宽最低的一条（一般是 30232），没有再退回
+     * 任意轨里带宽最低的。原先一律取最低带宽，会落到 30216 的 HE-AAC（{@code mp4a.40.5}，
+     * 最省流量但解码更复杂），手表上软解开销更高。</p>
+     */
     private static String pickPreferredAudioUrl(JSONArray audioArray) throws Exception {
-        String bestUrl = null;
-        int bestBandwidth = Integer.MAX_VALUE;
+        String lcUrl = null;
+        int lcBandwidth = Integer.MAX_VALUE;
+        String anyUrl = null;
+        int anyBandwidth = Integer.MAX_VALUE;
         for (int i = 0; i < audioArray.length(); i++) {
             JSONObject audioItem = audioArray.getJSONObject(i);
             String candidateUrl = extractAudioUrl(audioItem);
@@ -876,12 +888,17 @@ public class BilibiliApiHelper {
                 continue;
             }
             int bandwidth = audioItem.optInt("bandwidth", Integer.MAX_VALUE);
-            if (bestUrl == null || bandwidth < bestBandwidth) {
-                bestUrl = candidateUrl;
-                bestBandwidth = bandwidth;
+            String codecs = audioItem.optString("codecs", "");
+            if (bandwidth < anyBandwidth) {
+                anyUrl = candidateUrl;
+                anyBandwidth = bandwidth;
+            }
+            if (codecs != null && codecs.contains("mp4a.40.2") && bandwidth < lcBandwidth) {
+                lcUrl = candidateUrl;
+                lcBandwidth = bandwidth;
             }
         }
-        return bestUrl;
+        return lcUrl != null ? lcUrl : anyUrl;
     }
 
     private static String extractAudioUrl(JSONObject audioItem) {

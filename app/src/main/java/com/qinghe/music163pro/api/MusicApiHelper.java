@@ -928,13 +928,18 @@ public class MusicApiHelper {
      * Get user's playlists from the cloud.
      * Returns all playlists (created + subscribed).
      */
-    public static void getUserPlaylists(String cookie, UserPlaylistsCallback callback) {
-        long uid = extractUidFromCookie(cookie);
-        if (uid <= 0) {
-            mainHandler.post(() -> callback.onError("请先登录"));
-            return;
-        }
-        getUserPlaylists(uid, cookie, callback);
+    public static void getUserPlaylists(final String cookie, final UserPlaylistsCallback callback) {
+        // 2026-12-19：解析 uid 可能要走网络（extractUidFromCookie → /api/w/nuser/account/get），
+        // 必须放后台线程 —— 以前直接在当前线程调，主线程调用会抛 NetworkOnMainThreadException
+        // 变成「请先登录」（私信页「分享歌单」实测踩到）。
+        executor.execute(() -> {
+            long uid = extractUidFromCookie(cookie);
+            if (uid <= 0) {
+                mainHandler.post(() -> callback.onError("请先登录"));
+                return;
+            }
+            getUserPlaylists(uid, cookie, callback);
+        });
     }
 
     /**
@@ -990,6 +995,7 @@ public class MusicApiHelper {
                         PlaylistInfo pl = new PlaylistInfo(id, name, trackCount, creator,
                                 creatorId, subscribed, String.valueOf(specialType));
                         pl.setCoverUrl(coverUrl);
+                        pl.setPrivacy(p.optInt("privacy", 0));
                         allPlaylists.add(pl);
                     }
 
@@ -4433,7 +4439,8 @@ public class MusicApiHelper {
         }
     }
 
-    private static String eapiPost(String apiPath, String jsonData, String cookie) throws Exception {
+    /** eapi 通道（包内可见）：发私信等 weapi 不可用的接口走这里（2026-12-19）。 */
+    static String eapiPost(String apiPath, String jsonData, String cookie) throws Exception {
         JSONObject data = new JSONObject(jsonData);
         JSONObject header = buildEapiHeader(cookie);
         data.put("header", header);

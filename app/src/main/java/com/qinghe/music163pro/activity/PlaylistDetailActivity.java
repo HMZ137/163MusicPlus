@@ -649,6 +649,11 @@ public class PlaylistDetailActivity extends BaseWatchActivity {
                 }
             });
         }
+        // 2026-12-19：把歌单以 JSON 卡片分享给私信好友（eapi /api/msg/private/send type=playlist）
+        if (playlistId > 0 && isCloudMode) {
+            labels.add("分享到私信");
+            actions.add(this::shareToChat);
+        }
         // P3：收藏 / 删除也收进同一个 ☰ 菜单（原先是标题栏内联图标）
         if (canFavoritePlaylist()) {
             boolean saved = isCloudMode ? isSubscribed
@@ -674,6 +679,18 @@ public class PlaylistDetailActivity extends BaseWatchActivity {
                         actions.get(which).run();
                     }
                 });
+    }
+
+    /** 分享到私信：跳到好友选择页（ShareToChatActivity），由它发送歌单卡片。 */
+    private void shareToChat() {
+        Intent it = new Intent(this, ShareToChatActivity.class);
+        it.putExtra("share_type", com.qinghe.music163pro.api.MessageApiHelper.CARD_PLAYLIST);
+        it.putExtra("share_id", playlistId);
+        it.putExtra("share_title", playlistName == null ? "歌单" : playlistName);
+        it.putExtra("share_subtitle", creator == null || creator.isEmpty()
+                ? (trackCount > 0 ? trackCount + " 首" : "")
+                : creator + (trackCount > 0 ? " · " + trackCount + " 首" : ""));
+        startActivity(it);
     }
 
     /**

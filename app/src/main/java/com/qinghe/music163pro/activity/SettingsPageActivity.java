@@ -468,6 +468,11 @@ public class SettingsPageActivity extends BaseWatchActivity {
         addSwitchRow("跳过试听歌曲", "VIP 歌曲只播试听片段时自动跳下一首",
                 prefs.getBoolean(PREF_SKIP_TRIAL_SONGS, false),
                 (btn, on) -> prefs.edit().putBoolean(PREF_SKIP_TRIAL_SONGS, on).apply());
+        // 2026-12-19：播放页长按歌名复制歌名（默认关）
+        addSwitchRow("长按歌名复制", "播放页长按歌名，复制当前显示的歌曲名到剪贴板",
+                prefs.getBoolean(MainActivity.PREF_LONG_PRESS_COPY_TITLE, false),
+                (btn, on) -> prefs.edit()
+                        .putBoolean(MainActivity.PREF_LONG_PRESS_COPY_TITLE, on).apply());
         addSwitchRow("手表接口解析", "使用手表接口解析音乐，可免费听部分 xtc 版可听的 VIP 歌曲",
                 prefs.getBoolean(PREF_USE_WATCH_API, true),
                 (btn, on) -> prefs.edit().putBoolean(PREF_USE_WATCH_API, on).apply());

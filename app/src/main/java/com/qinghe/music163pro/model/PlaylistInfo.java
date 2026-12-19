@@ -16,6 +16,8 @@ public class PlaylistInfo implements Serializable {
     private boolean subscribed; // whether current user subscribed to this playlist
     private String specialType; // "5" = "我喜欢的音乐"
     private String coverUrl;    // playlist cover image URL
+    /** 隐私级别：0=公开，10=隐私歌单（服务端不允许分享成私信卡片，2026-12-19 实测返回 401）。 */
+    private int privacy;
 
     public PlaylistInfo() {}
 
@@ -60,6 +62,12 @@ public class PlaylistInfo implements Serializable {
 
     public String getCoverUrl() { return coverUrl; }
     public void setCoverUrl(String coverUrl) { this.coverUrl = coverUrl; }
+
+    public int getPrivacy() { return privacy; }
+    public void setPrivacy(int privacy) { this.privacy = privacy; }
+
+    /** 是否隐私歌单（privacy=10）。隐私歌单不能作为私信卡片发送。 */
+    public boolean isPrivate() { return privacy == 10; }
 
     /** Check if this is the default "我喜欢的音乐" playlist */
     public boolean isLikedPlaylist() { return "5".equals(specialType); }

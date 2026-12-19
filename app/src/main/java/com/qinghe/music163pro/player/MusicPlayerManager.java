@@ -22,8 +22,12 @@ import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.DefaultLoadControl;
+import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.mediacodec.MediaCodecInfo;
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
 
 import com.qinghe.music163pro.api.BilibiliApiHelper;
 import com.qinghe.music163pro.api.MusicApiHelper;
@@ -50,6 +54,38 @@ import java.util.Random;
 public class MusicPlayerManager {
 
     private static final String TAG = "MusicPlayer";
+
+    /**
+     * 优先用厂商硬件解码器（2026-12-19 性能优化）。
+     *
+     * <p>手表（OWW211 / 高通平台）上系统同时提供 {@code c2.qti.aac.hw.decoder}（硬解）与
+     * {@code c2.android.aac.decoder}（软解）。media3 默认按 {@code MediaCodecList} 的原始顺序挑，
+     * 实测 B 站音频流落到了软解上 —— {@code MediaCodec_loop} + {@code media.swcodec} 两个线程
+     * 合计吃掉近 30% 的单核 CPU。这里把厂商解码器排到前面，**顺序之外的规则一个字不改**：
+     * 仍然只保留 {@link MediaCodecSelector#DEFAULT} 认可（格式匹配、不需要 secure/tunnel）的候选，
+     * 所以不会凭空多出不可用的解码器；再配合
+     * {@link DefaultRenderersFactory#setEnableDecoderFallback(boolean)}，硬解起不来时自动退回软解。</p>
+     */
+    private static final MediaCodecSelector PREFER_HARDWARE_CODEC = new MediaCodecSelector() {
+        @Override
+        public List<MediaCodecInfo> getDecoderInfos(String mimeType, boolean requiresSecureDecoder,
+                                                   boolean requiresTunnelingDecoder)
+                throws androidx.media3.exoplayer.mediacodec.MediaCodecUtil.DecoderQueryException {
+            List<MediaCodecInfo> infos = MediaCodecSelector.DEFAULT.getDecoderInfos(
+                    mimeType, requiresSecureDecoder, requiresTunnelingDecoder);
+            List<MediaCodecInfo> hardware = new ArrayList<>();
+            List<MediaCodecInfo> software = new ArrayList<>();
+            for (MediaCodecInfo info : infos) {
+                String name = info.name == null ? "" : info.name;
+                boolean isSoftware = name.startsWith("c2.android.") || name.startsWith("c2.google.")
+                        || name.startsWith("OMX.google.");
+                (isSoftware ? software : hardware).add(info);
+            }
+            hardware.addAll(software);
+            return hardware;
+        }
+    };
+
     private static final String PREFS_NAME = "music163_playback_state";
     private static final String KEY_CURRENT_SONG_JSON = "current_song_json";
     private static final String KEY_PLAYLIST_JSON = "playlist_json";
@@ -1937,8 +1973,19 @@ public class MusicPlayerManager {
             DefaultDataSource.Factory dataSourceFactory =
                     new DefaultDataSource.Factory(appContext, httpFactory);
 
+            // 2026-12-19：只播音频 —— 显式禁用视频轨作兜底：万一流里仍混着视频（旧 durl mp4），
+            // 也不让 ExoPlayer 去解码视频（实测混流 mp4 会让 avcD 解码器 25fps 常驻，CPU 翻倍）。
+            DefaultTrackSelector trackSelector = new DefaultTrackSelector(appContext);
+            trackSelector.setParameters(trackSelector.buildUponParameters()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true));
+
             final ExoPlayer player = new ExoPlayer.Builder(appContext)
                     .setLoadControl(loadControl)
+                    .setTrackSelector(trackSelector)
+                    // 2026-12-19：优先厂商硬解（AAC 软解在手表上约占 30% 单核），硬解不可用时自动回退
+                    .setRenderersFactory(new DefaultRenderersFactory(appContext)
+                            .setEnableDecoderFallback(true)
+                            .setMediaCodecSelector(PREFER_HARDWARE_CODEC))
                     .setMediaSourceFactory(new DefaultMediaSourceFactory(dataSourceFactory))
                     .build();
             exoPlayer = player;

@@ -155,6 +155,24 @@ public class PrivateChatActivity extends BaseWatchActivity {
         bar.setPadding(BilibiliUi.px(this, 8), BilibiliUi.px(this, 4),
                 BilibiliUi.px(this, 8), BilibiliUi.px(this, 6));
 
+        // 2026-12-19：输入框左侧「分享」按钮 —— 把正在播放的歌曲 / 歌单以卡片发到当前会话
+        ImageView btnShare = new ImageView(this);
+        btnShare.setImageResource(R.drawable.ic_add_box);
+        btnShare.setColorFilter(ThemeManager.onSurfaceVariant(this));
+        GradientDrawable shareBg = new GradientDrawable();
+        shareBg.setShape(GradientDrawable.OVAL);
+        shareBg.setColor(0x22FFFFFF);
+        btnShare.setBackground(shareBg);
+        btnShare.setPadding(BilibiliUi.px(this, 6), BilibiliUi.px(this, 6),
+                BilibiliUi.px(this, 6), BilibiliUi.px(this, 6));
+        btnShare.setContentDescription("分享歌曲或歌单");
+        btnShare.setClickable(true);
+        LinearLayout.LayoutParams shareLp = new LinearLayout.LayoutParams(
+                BilibiliUi.px(this, 30), BilibiliUi.px(this, 30));
+        shareLp.setMarginEnd(BilibiliUi.px(this, 5));
+        btnShare.setOnClickListener(v -> showShareMenu());
+        bar.addView(btnShare, shareLp);
+
         etInput = BilibiliUi.input(this, "发消息…");
         etInput.setSingleLine(true);
         etInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
@@ -339,6 +357,110 @@ public class PrivateChatActivity extends BaseWatchActivity {
                 UiKit.toast(PrivateChatActivity.this, "发送失败：" + message);
             }
         });
+    }
+
+    // ==================== 分享卡片（eapi：song / playlist） ====================
+
+    private void showShareMenu() {
+        if (cookie.trim().isEmpty()) {
+            UiKit.toast(this, "请先登录网易云账号");
+            return;
+        }
+        com.qinghe.music163pro.util.WatchMenuDialog.show(this, "分享到当前会话",
+                new String[]{"分享正在播放的歌曲", "分享歌单"}, which -> {
+                    if (which == 0) {
+                        shareCurrentSong();
+                    } else if (which == 1) {
+                        choosePlaylistToShare();
+                    }
+                });
+    }
+
+    private void shareCurrentSong() {
+        com.qinghe.music163pro.model.Song cur =
+                MusicPlayerManager.getInstance().getCurrentSong();
+        if (cur == null || cur.getId() <= 0 || cur.isBilibili()) {
+            UiKit.toast(this, "当前没有可分享的在线歌曲");
+            return;
+        }
+        sendCard(MessageApiHelper.CARD_SONG, cur.getId(), "已分享歌曲");
+    }
+
+    private void choosePlaylistToShare() {
+        UiKit.toast(this, "正在加载歌单…");
+        com.qinghe.music163pro.api.MusicApiHelper.getUserPlaylists(cookie,
+                new com.qinghe.music163pro.api.MusicApiHelper.UserPlaylistsCallback() {
+                    @Override
+                    public void onResult(final List<com.qinghe.music163pro.model.PlaylistInfo> playlists) {
+                        runOnUiThread(() -> {
+                            if (isFinishing() || playlists == null || playlists.isEmpty()) {
+                                UiKit.toast(PrivateChatActivity.this, "没有可用歌单");
+                                return;
+                            }
+                            String[] names = new String[playlists.size()];
+                            for (int i = 0; i < playlists.size(); i++) {
+                                com.qinghe.music163pro.model.PlaylistInfo p = playlists.get(i);
+                                // 隐私歌单（privacy=10）服务端拒绝生成卡片（实测 401），这里直接标出来
+                                names[i] = p.getName() + "（" + p.getTrackCount() + " 首）"
+                                        + (p.isPrivate() ? " · 隐私" : "");
+                            }
+                            com.qinghe.music163pro.util.WatchMenuDialog.show(PrivateChatActivity.this,
+                                    "选择要分享的歌单", names, which -> {
+                                        if (which < 0 || which >= playlists.size()) {
+                                            return;
+                                        }
+                                        com.qinghe.music163pro.model.PlaylistInfo picked = playlists.get(which);
+                                        long pid = picked.getId();
+                                        if (pid <= 0) {
+                                            UiKit.toast(PrivateChatActivity.this, "该歌单无法分享");
+                                            return;
+                                        }
+                                        if (picked.isPrivate()) {
+                                            UiKit.toast(PrivateChatActivity.this,
+                                                    "「" + picked.getName() + "」是隐私歌单，先改成公开才能分享");
+                                            return;
+                                        }
+                                        sendCard(MessageApiHelper.CARD_PLAYLIST, pid, "已分享歌单");
+                                    });
+                        });
+                    }
+
+                    @Override
+                    public void onError(String message) {
+                        runOnUiThread(() -> UiKit.toast(PrivateChatActivity.this,
+                                "获取歌单失败：" + message));
+                    }
+                });
+    }
+
+    private void sendCard(final String type, final long resourceId, final String okToast) {
+        if (sending) {
+            return;
+        }
+        if (cookie.trim().isEmpty()) {
+            UiKit.toast(this, "请先登录网易云账号");
+            return;
+        }
+        sending = true;
+        btnSend.setEnabled(false);
+        // msg 传空串：服务端只生成卡片本身，不会再多带一条文字气泡
+        MessageApiHelper.sendCard(cookie, peerId, type, resourceId, "",
+                new MessageApiHelper.Callback<Boolean>() {
+                    @Override
+                    public void onResult(Boolean data) {
+                        sending = false;
+                        btnSend.setEnabled(true);
+                        UiKit.toast(PrivateChatActivity.this, okToast);
+                        reloadLatest();
+                    }
+
+                    @Override
+                    public void onError(String message) {
+                        sending = false;
+                        btnSend.setEnabled(true);
+                        UiKit.toast(PrivateChatActivity.this, "分享失败：" + message);
+                    }
+                });
     }
 
     // ==================== 渲染 ====================

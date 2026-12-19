@@ -40,8 +40,8 @@ import androidx.appcompat.widget.AppCompatTextView;
  */
 public class MarqueeTextView extends AppCompatTextView {
 
-    /** 推进节拍：50ms = 20fps。60fps 的跑马灯在手表上看不出更顺，只多耗三倍电。 */
-    private static final long STEP_MS = 50L;
+    /** 推进节拍：66ms ≈ 15fps。20fps（50ms）时播放页静置 RenderThread 仍占 13%，再降到 15fps 观感无差别。 */
+    private static final long STEP_MS = 66L;
     /** 滚动线速度（dp/s）：与系统 marquee 在实机上的观感（约 40px/s @2x）对齐。 */
     private static final float SPEED_DP_PER_SEC = 22f;
     /** 每轮回位后的停顿，给眼睛一个「从头开始」的断点。 */

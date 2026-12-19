@@ -25,6 +25,9 @@ import java.util.concurrent.Executors;
  *   <li>私信会话列表：{@code /api/msg/private/users}（offset / limit / total）</li>
  *   <li>私信内容：{@code /api/msg/private/history}（userId / limit / time / total；返回按时间倒序）</li>
  *   <li>发送文字私信：{@code /weapi/msg/private/send}（type=text / msg / userIds="[uid]"）</li>
+ *   <li>发送卡片私信：{@code /eapi/msg/private/send}（type=song|playlist|album / id / msg / userIds，
+ *       <b>必须走 eapi</b>：weapi 下 send 一律 400 参数错误，且服务端只认这几种内建类型，
+ *       type=json 返回 2001「私信类型不存在」，往 text 的 msg 里塞 JSON 只会被当普通文本）</li>
  *   <li>通知：{@code /api/msg/notices}（limit / time），包含评论回复(type 6)与赞/通用通知(type 10)</li>
  *   <li>评论我的：{@code /api/v1/user/comments/{uid}}（beforeTime / limit / total / uid）</li>
  *   <li>@我：{@code /api/forwards/get}（offset / limit / total）</li>
@@ -365,6 +368,49 @@ public final class MessageApiHelper {
         });
     }
 
+    // ==================== 发送卡片私信（eapi） ====================
+
+    /** 卡片类型：单曲（服务端回填完整 song 对象，type=1 / title=分享单曲）。 */
+    public static final String CARD_SONG = "song";
+    /** 卡片类型：歌单（服务端回填 playlist 对象）。 */
+    public static final String CARD_PLAYLIST = "playlist";
+    /** 卡片类型：专辑（服务端回填 album 对象）。 */
+    public static final String CARD_ALBUM = "album";
+
+    /**
+     * 发送资源卡片私信（2026-12-19 实测可行的唯一姿势）。
+     *
+     * <p>请求体：{@code {type:"song"|"playlist"|"album", id:<资源id>, msg:<附加文字，可空>, userIds:"[uid]"}}，
+     * 走 {@link MusicApiHelper#eapiPost}（{@code https://interface.music.163.com/eapi/msg/private/send}）。
+     * 服务端负责生成卡片 JSON（song / playlist 等对象 + type + title），客户端无法自定义卡片内容。</p>
+     *
+     * @param msg 卡片附带的文字；传空串时消息里只有卡片，不会多出一条文字气泡
+     */
+    public static void sendCard(final String cookie, final long targetUserId,
+                                final String type, final long resourceId, final String msg,
+                                final Callback<Boolean> callback) {
+        IO.execute(() -> {
+            try {
+                if (TextUtils.isEmpty(type) || resourceId <= 0) {
+                    throw new Exception("分享内容无效");
+                }
+                JSONObject body = new JSONObject();
+                body.put("type", type);
+                body.put("id", resourceId);
+                body.put("msg", msg == null ? "" : msg);
+                body.put("userIds", "[" + targetUserId + "]");
+                body.put("csrf_token", csrf(cookie));
+                String resp = MusicApiHelper.eapiPost("/api/msg/private/send", body.toString(), cookie);
+                checkSendResp(resp, type);
+                MusicLog.i(TAG, "私信卡片发送成功 → userId=" + targetUserId
+                        + " type=" + type + " id=" + resourceId);
+                postResult(callback, Boolean.TRUE);
+            } catch (Exception e) {
+                postError(callback, friendly(e));
+            }
+        });
+    }
+
     // ==================== 通知 ====================
 
     public static void getNotices(final String cookie, final long lastTime, final int limit,
@@ -671,6 +717,53 @@ public final class MessageApiHelper {
 
     private static JSONObject req(String apiPath, String body, String cookie) throws Exception {
         String resp = MusicApiHelper.weapiPost(apiPath, body, cookie);
+        return parseResp(resp);
+    }
+
+    /** 走 eapi 通道的请求：只用于 weapi 不接受的接口（目前是 send）。 */
+    private static JSONObject reqEapi(String apiPath, String body, String cookie) throws Exception {
+        String resp = MusicApiHelper.eapiPost(apiPath, body, cookie);
+        return parseResp(resp);
+    }
+
+    /**
+     * 单独解析 send 的响应（2026-12-19）。
+     *
+     * <p>不能直接用 {@link #parseResp}：私信 send 的失败响应里既没有 {@code message} 也没有
+     * {@code msg}，只有 {@code {"code":401,"id":-1,"sendblacklist":[],"blacklist":[]}}，
+     * 走到通用分支只会报出「code=401」这种天书。实测语义：</p>
+     * <ul>
+     *   <li>401 —— 资源本身不可分享：<b>隐私歌单（privacy=10）</b>是唯一稳定复现的成因
+     *       （公开歌单 / 歌曲 / 专辑都返回 200）；</li>
+     *   <li>404 —— 「私信发送资源不存在!」，资源已下架或 id 传错；</li>
+     *   <li>2001 —— 「私信类型不存在!」，服务端只认 text / song / playlist / album。</li>
+     * </ul>
+     */
+    private static void checkSendResp(String resp, String type) throws Exception {
+        if (resp == null || resp.trim().isEmpty()) {
+            throw new Exception("空响应");
+        }
+        JSONObject j = new JSONObject(resp);
+        int code = j.optInt("code", -1);
+        if (code == 200 || code == 0) {
+            return;
+        }
+        if (code == 401) {
+            throw new Exception(CARD_PLAYLIST.equals(type)
+                    ? "该歌单是隐私歌单，改成公开后才能分享"
+                    : "该内容无法分享（对方不可见或已被限制）");
+        }
+        if (code == 404) {
+            throw new Exception("分享的内容不存在或已下架");
+        }
+        if (code == 2001) {
+            throw new Exception("私信类型不存在");
+        }
+        String msg = firstNonEmpty(j.optString("message", ""), j.optString("msg", ""));
+        throw new Exception(msg.isEmpty() ? "发送失败（code=" + code + "）" : msg);
+    }
+
+    private static JSONObject parseResp(String resp) throws Exception {
         if (resp == null || resp.trim().isEmpty()) {
             throw new Exception("空响应");
         }

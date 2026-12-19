@@ -326,6 +326,11 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
     private androidx.viewpager2.widget.ViewPager2 vpMainPages;
     /** 歌词页顶栏左侧的「歌名」（与设置按钮同一行）。 */
     private TextView tvLyricsTitle;
+    /**
+     * 歌词页当前是不是只显示「暂无歌词 / 该视频没有字幕」占位（2026-12-19）。
+     * 占位状态没有可滚动的歌词内容，顶栏歌名跑马灯也要停掉，避免无谓的 20fps 重绘。
+     */
+    private boolean lyricsTitlePlaceholder = true;
     /** 歌词数据当前对应的歌曲 key；切歌或首次进入歌词页时据此判断要不要重新拉歌词。 */
     private String loadedLyricsSongKey;
 
@@ -469,6 +474,29 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
                 .trimCoverCache(getApplicationContext())).start();
 
         tvSongName = findViewById(R.id.tv_song_name);
+        // 2026-12-19：长按歌名复制歌名（设置 → 播放与音质 → 播放行为 → 长按歌名复制，默认关）
+        tvSongName.setOnLongClickListener(v -> {
+            SharedPreferences sp = getSharedPreferences("music163_settings", MODE_PRIVATE);
+            if (!sp.getBoolean(PREF_LONG_PRESS_COPY_TITLE, false)) {
+                return false;
+            }
+            Song cur = playerManager.getCurrentSong();
+            if (cur == null) {
+                return false;
+            }
+            String title = com.qinghe.music163pro.util.SongDisplay.mainTitle(this, cur);
+            if (title == null || title.trim().isEmpty()) {
+                title = cur.getName();
+            }
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null) {
+                com.qinghe.music163pro.util.UiKit.toast(this, "复制失败");
+                return true;
+            }
+            cm.setPrimaryClip(ClipData.newPlainText("歌曲名", title));
+            com.qinghe.music163pro.util.UiKit.toast(this, "已复制歌名：" + title);
+            return true;
+        });
         tvArtist = findViewById(R.id.tv_artist);
         btnPlay = findViewById(R.id.btn_play);
         btnFuncMore = findViewById(R.id.btn_favorite);
@@ -1453,6 +1481,11 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         row8.addView(createFuncItem(R.drawable.ic_link, "复制链接",
                 v -> onFuncCopyLink(song)));
+        // 2026-12-19：把歌曲以 JSON 卡片分享到私信（eapi 通道；本地歌 / B 站视频不提供）
+        if (!cloudBlocked && !song.isBilibili() && song.getId() > 0) {
+            row8.addView(createFuncItem(R.drawable.ic_email, "分享到私信",
+                    v -> onFuncShareToChat(song)));
+        }
         contentLayout.addView(row8);
 
         // 统一重排成「每行两个」：分组拼行时（收藏/下载 一行、铃声/定时 一行…）在播放本地歌
@@ -1563,6 +1596,23 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
         }
         cm.setPrimaryClip(ClipData.newPlainText("网易云歌曲链接", url));
         com.qinghe.music163pro.util.UiKit.toast(this, "已复制歌曲链接");
+    }
+
+    /** 设置项 key：长按播放页歌名复制歌名（music163_settings，默认关）。 */
+    public static final String PREF_LONG_PRESS_COPY_TITLE = "long_press_copy_song_title";
+
+    /** 2026-12-19：把当前歌曲以 JSON 卡片分享到私信（跳到好友选择页）。 */
+    private void onFuncShareToChat(Song song) {
+        if (song == null || song.isBilibili() || song.getId() <= 0) {
+            com.qinghe.music163pro.util.UiKit.toast(this, "这首歌不支持分享到私信");
+            return;
+        }
+        Intent it = new Intent(this, ShareToChatActivity.class);
+        it.putExtra("share_type", com.qinghe.music163pro.api.MessageApiHelper.CARD_SONG);
+        it.putExtra("share_id", song.getId());
+        it.putExtra("share_title", song.getName());
+        it.putExtra("share_subtitle", song.getArtist());
+        startActivity(it);
     }
 
     private void toastNoSongLink() {
@@ -3457,6 +3507,9 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
         boolean lyricsPage = position == 1;
         com.qinghe.music163pro.util.MusicLog.i("Vp2", "主界面滑到 page=" + position);
         lyricsOverlayShowing = lyricsPage;
+        // 2026-12-19：两页都在同一个窗口里（offscreen 页照样 attached），跑马灯必须按「当前页」开关，
+        // 否则看不见的那一页也以 20fps 持续重绘；歌词页只有真显示歌词时才滚歌名。
+        applyMarqueeState();
         // 2026-11-28：高潮点是播放页进度条上的标记，切到歌词页必须收起来，
         // 回播放页再按「有没有高潮区间」恢复。
         if (chorusMarkerDot != null) {
@@ -3543,7 +3596,8 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
         tvLyricsTitle.setTextSize(16);
         tvLyricsTitle.setTypeface(null, android.graphics.Typeface.BOLD);
         tvLyricsTitle.setSingleLine(true);
-        tvLyricsTitle.setSelected(true);
+        // 初始不滚；由 applyMarqueeState() 按「是否在歌词页 + 是否真有歌词」决定
+        tvLyricsTitle.setSelected(false);
         titleRow.addView(tvLyricsTitle, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -4338,6 +4392,9 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
             showNoLyricsInOverlay();
             return;
         }
+        // 2026-12-19：真有歌词内容了 —— 恢复歌词页顶栏歌名跑马灯
+        lyricsTitlePlaceholder = false;
+        applyMarqueeState();
 
         // 三类歌词各有一个由用户设定的字号（设置页可调）
         final int originalFontSize = LyricSettings.getOriginalFontSize(this);
@@ -4669,6 +4726,9 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
      */
     private void showNoLyricsInOverlay(CharSequence hint) {
         if (lyricsContainer == null) return;
+        // 2026-12-19：进入无歌词 / 无字幕占位态 —— 停掉歌词页顶栏歌名跑马灯
+        lyricsTitlePlaceholder = true;
+        applyMarqueeState();
         // 「暂无歌词」占位行不是歌词行，复制态必须收掉并清空可复制文本
         if (lyricsCopy != null) {
             lyricsCopy.exit();
@@ -6961,32 +7021,54 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
             return;
         }
         tvSongName.setSingleLine(true);
-        tvSongName.setSelected(true);   // MarqueeTextView 以 selected 作为「开滚动」的开关
+        // 既不能也可由 applyMarqueeState() 统一决定（2026-12-19：只在当前可见页滚动）
+        applyMarqueeState();
         // 2026-12-12：不再挂「歌名发生布局」金丝雀 —— 自绘版的偏移由 MarqueeTextView
         // 自己持有，布局不会再把它冲回行首，那条日志只会误报。
     }
 
-    /** 启动跑马灯（进入前台时）。系统 marquee 全靠 selected 状态。 */
-    private void startMarquee() {
+    /**
+     * 按当前状态统一开关两处歌名跑马灯（2026-12-19）。
+     *
+     * <p>ViewPager2 的两页同时挂在窗口里，MarqueeTextView 只认窗口可见性，不看自己
+     * 是否被翻到了屏外 —— 不按页关掉的话，看不见的那一页也会以 20fps 持续重绘
+     * （实测歌词页在前台时 RenderThread ≈23%、主线程 ≈15%）。规则：</p>
+     * <ul>
+     *   <li>播放页歌名：只有「前台 + 当前在播放页」才滚；</li>
+     *   <li>歌词页顶栏歌名：只有「前台 + 当前在歌词页 + 真显示了歌词（不是无字幕占位）」才滚。</li>
+     * </ul>
+     */
+    private void applyMarqueeState() {
         if (tvSongName != null) {
-            tvSongName.setSelected(true);
+            tvSongName.setSelected(uiVisible && !lyricsOverlayShowing);
+        }
+        if (tvLyricsTitle != null) {
+            tvLyricsTitle.setSelected(uiVisible && lyricsOverlayShowing && !lyricsTitlePlaceholder);
         }
     }
 
-    /** 停止跑马灯（离开前台时）：取消选中，避免后台空转重绘。 */
+    /** 「启动跑马灯」（进入前台 / 播放状态变化时）：按当前页与歌词状态统一刷新。 */
+    private void startMarquee() {
+        applyMarqueeState();
+    }
+
+    /** 停止跑马灯（离开前台时）：两页歌名都停，避免后台空转重绘。 */
     private void stopMarquee() {
         if (tvSongName != null) {
             tvSongName.setSelected(false);
         }
+        if (tvLyricsTitle != null) {
+            tvLyricsTitle.setSelected(false);
+        }
     }
 
-    /** 歌名变化 / 重新进入页面时：重新触发一次 marquee（从行首开始滚）。 */
+    /** 歌名变化 / 重新进入页面时：重新触发一次 marquee（从行首开始滚）；不可见页保持停止。 */
     private void refreshMarquee() {
         if (tvSongName == null) {
             return;
         }
         tvSongName.setSelected(false);
-        tvSongName.post(() -> tvSongName.setSelected(true));
+        tvSongName.post(this::applyMarqueeState);
     }
 
     /** 旧入口保留：语义已改为「重算并重置跑马灯」。 */
@@ -7339,8 +7421,18 @@ public class MainActivity extends AppCompatActivity implements MusicPlayerManage
                 int current = playerManager.getCurrentPosition();
                 int duration = playerManager.getDuration();
                 if (duration > 0) {
-                    seekBar.setValue(clampSliderValue(1000f * current / duration));
-                    tvCurrentTime.setText(formatTime(current));
+                    float sliderValue = clampSliderValue(1000f * current / duration);
+                    // 2026-12-19：值没动就不 setValue（Slider 每次 setValue 都会 invalidate 整条轨道）
+                    if (Math.abs(sliderValue - seekBar.getValue()) > 0.5f) {
+                        seekBar.setValue(sliderValue);
+                    }
+                    // 2026-12-19：文本没变就不 setText —— 800ms 一跳时秒数多数会变，但暂停/拖动
+                    // 边界上会连着几次内容相同，setText 每次都会触发一次 measure + invalidate。
+                    String currentText = formatTime(current);
+                    CharSequence oldText = tvCurrentTime.getText();
+                    if (oldText == null || !currentText.contentEquals(oldText)) {
+                        tvCurrentTime.setText(currentText);
+                    }
                     // 2026-11-21：时长没变就不重排标签宽度、不重建副歌标记（原来每 500ms 都做一遍）
                     if (duration != lastDuration) {
                         lastDuration = duration;

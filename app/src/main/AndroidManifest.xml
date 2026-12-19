@@ -108,6 +108,7 @@
         <activity android:name=".activity.MessageCenterActivity" android:exported="false" />
         <activity android:name=".activity.PrivateChatActivity" android:exported="false" />
         <activity android:name=".activity.UserProfileActivity" android:exported="false" />
+        <activity android:name=".activity.ShareToChatActivity" android:exported="false" />
         <activity android:name=".activity.BilibiliPlaylistActivity" android:exported="false" />
         <activity android:name=".activity.BilibiliSearchActivity" android:exported="false" />
         <activity android:name=".activity.BilibiliCloudFavoritesActivity" android:exported="false" />
